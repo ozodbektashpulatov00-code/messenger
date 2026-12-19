@@ -1,0 +1,6 @@
+node_modules/
+*.log
+data*.json
+# Foydalanuvchilar ilova ichida yuklagan to'plamlar
+library/user-sets.json
+library/u*/

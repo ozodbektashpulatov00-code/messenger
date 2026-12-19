@@ -1,0 +1,531 @@
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const http = require('http');
+const express = require('express');
+const { Server } = require('socket.io');
+
+const PORT = process.env.PORT || 3000;
+const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
+const APP_PASSWORD = process.env.APP_PASSWORD || ''; // bo'sh bo'lsa parolsiz kiriladi
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server, { maxHttpBufferSize: 12 * 1024 * 1024 }); // video/ovoz uchun
+
+app.use(express.static(path.join(__dirname, 'public')));
+
+// Stiker to'plamlari: tayyorlari (library.json) va foydalanuvchi yuklaganlari (user-sets.json)
+const LIB_DIR = process.env.LIB_DIR || path.join(__dirname, 'library');
+const USER_SETS_FILE = path.join(LIB_DIR, 'user-sets.json');
+const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return []; } };
+const builtInSets = readJson(path.join(LIB_DIR, 'library.json'));
+let userSets = readJson(USER_SETS_FILE);
+const libPaths = new Set();
+const allSets = () => [...builtInSets, ...userSets];
+function refreshLibPaths() {
+  libPaths.clear();
+  for (const s of allSets()) for (const p of s.stickers) libPaths.add(p);
+}
+refreshLibPaths();
+// Parol bo'lsa, fayllar faqat kirganda berilgan kalit bilan ochiladi
+const FILE_KEY = APP_PASSWORD && crypto.createHmac('sha256', APP_PASSWORD).update('lib-files').digest('hex');
+app.use('/lib', (req, res, next) => {
+  if (!FILE_KEY || (req.headers.cookie || '').split(/; */).includes(`fk=${FILE_KEY}`)) return next();
+  res.sendStatus(403);
+});
+app.use('/lib', express.static(LIB_DIR, { maxAge: '30d', setHeaders: (res) => res.setHeader('Cache-Control', 'private, max-age=2592000') }));
+
+const MAX_UPLOAD_BYTES = 1024 * 1024;       // bitta stiker
+const MAX_USER_BYTES = 300 * 1024 * 1024;   // barcha yuklangan to'plamlar
+const MAX_USER_SETS = 100;
+// Fayl turi ichidagi bayt belgisi bo'yicha tekshiriladi
+const SIGNATURES = {
+  tgs: (b) => b.length > 2 && b[0] === 0x1f && b[1] === 0x8b,
+  webm: (b) => b.length > 4 && b.readUInt32BE(0) === 0x1a45dfa3,
+  webp: (b) => b.length > 12 && b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP',
+  png: (b) => b.length > 8 && b.readUInt32BE(0) === 0x89504e47,
+};
+const userBytes = () => userSets.reduce((n, s) => n + (s.bytes || 0), 0);
+function saveUserSets() {
+  fs.mkdirSync(LIB_DIR, { recursive: true });
+  fs.writeFileSync(USER_SETS_FILE, JSON.stringify(userSets));
+  refreshLibPaths();
+  io.emit('library_changed');
+}
+
+const users = new Map();    // name -> { name, socketId }
+const chats = new Map();    // chatId -> { id, type, name, members:Set, messages:[] }
+const inCall = new Map();   // name -> peer name
+
+const GENERAL_ID = 'general';
+const MAX_MESSAGES = 1000;
+const MAX_IMAGE_CHARS = 700000;
+const MAX_PHOTO_CHARS = 3000000;
+const MAX_PACK_STICKERS = 120;
+const MAX_PACK_CHARS = 9000000;
+// Stiker turlari: rasm, animatsiyali (.tgs) va video (.webm)
+const STICKER_RE = /^data:(image\/(png|webp|gif|jpeg)|application\/x-tgsticker|video\/webm);base64,/;
+const MAX_SET_STICKERS = 120; // bitta to'plamda (Telegram'dagi kabi)
+
+// Stiker to'plamlari: stikerni bosganda butun to'plam ko'rinishi uchun (24 soat saqlanadi)
+const PACKS_FILE = DATA_FILE.replace(/\.json$/, '') + '-packs.json';
+const packStore = new Map(); // id -> { id, name, stickers, owner, sig, at }
+try {
+  for (const p of JSON.parse(fs.readFileSync(PACKS_FILE, 'utf8'))) packStore.set(p.id, p);
+} catch { /* fayl yo'q bo'lsa — bo'sh */ }
+let packTimer = null;
+function savePackStore() {
+  clearTimeout(packTimer);
+  packTimer = setTimeout(() => {
+    fs.writeFile(PACKS_FILE, JSON.stringify([...packStore.values()]), (err) => err && console.error('Saqlashda xato:', err));
+  }, 500);
+}
+
+// Stikerlar to'plamini tekshiradi. Noto'g'ri bo'lsa null.
+function cleanSet(p, maxCount) {
+  if (!p || typeof p !== 'object') return null;
+  const name = String(p.name || '').trim().slice(0, 40);
+  const stickers = Array.isArray(p.stickers) ? p.stickers : [];
+  if (!name || stickers.length === 0 || stickers.length > maxCount) return null;
+  const valid = stickers.every((s) => typeof s === 'string' && s.length <= MAX_IMAGE_CHARS && STICKER_RE.test(s));
+  if (!valid || stickers.reduce((n, s) => n + s.length, 0) > MAX_PACK_CHARS) return null;
+  const id = String(p.id || '').slice(0, 60) || Math.random().toString(36).slice(2, 10);
+  return { id, name, stickers };
+}
+const setSig = (stickers) => `${stickers.length}:${stickers.reduce((n, s) => n + s.length, 0)}`;
+
+// ---- Saqlash: data.json (server qayta ishga tushsa ham chatlar qoladi) ----
+function load() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    for (const c of raw.chats || []) chats.set(c.id, { ...c, members: new Set(c.members || []) });
+    for (const u of raw.users || []) users.set(u.name, { name: u.name, socketId: null, lastSeen: u.lastSeen });
+    // Eski ma'lumotda vaqt yo'q: oxirgi xabar vaqti olinadi
+    for (const c of chats.values()) for (const m of c.messages) {
+      const u = users.get(m.from) || { name: m.from, socketId: null, lastSeen: 0 };
+      u.lastSeen = Math.max(u.lastSeen || 0, m.time);
+      users.set(m.from, u);
+    }
+  } catch { /* fayl yo'q bo'lsa — yangi boshlanadi */ }
+  if (!chats.has(GENERAL_ID)) {
+    chats.set(GENERAL_ID, { id: GENERAL_ID, type: 'group', name: 'Umumiy', members: new Set(), messages: [] });
+  }
+}
+let saveTimer = null;
+function scheduleSave() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    const out = { chats: [...chats.values()].map((c) => ({ ...c, members: [...c.members] })),
+      users: [...users.values()].map(({ name, lastSeen }) => ({ name, lastSeen })) };
+    fs.writeFile(DATA_FILE, JSON.stringify(out), (err) => err && console.error('Saqlashda xato:', err));
+  }, 500);
+}
+load();
+
+// ---- 24 soatdan eski xabarlarni avtomatik o'chirish (chatlarning o'zi qoladi) ----
+const MESSAGE_TTL_MS = 24 * 60 * 60 * 1000;
+function pruneOldMessages() {
+  const cutoff = Date.now() - MESSAGE_TTL_MS;
+  let changed = false;
+  for (const c of chats.values()) {
+    const kept = c.messages.filter((m) => m.time >= cutoff);
+    if (kept.length !== c.messages.length) {
+      c.messages = kept;
+      changed = true;
+    }
+  }
+  if (changed) scheduleSave();
+  let packsChanged = false;
+  for (const [id, p] of packStore) {
+    if (p.at < cutoff) {
+      packStore.delete(id);
+      packsChanged = true;
+    }
+  }
+  if (packsChanged) savePackStore();
+}
+pruneOldMessages();
+setInterval(pruneOldMessages, 10 * 60 * 1000).unref();
+
+const directId = (a, b) => 'd:' + [a, b].sort().join('|');
+const isMember = (c, name) => c.id === GENERAL_ID || c.members.has(name);
+const summary = (c) => ({ id: c.id, type: c.type, name: c.name, members: c.id === GENERAL_ID ? [] : [...c.members] });
+// Ro'yxat uchun: oxirgi xabar va shu odam o'qimagan xabarlar soni
+const summaryFor = (c, name) => {
+  const last = c.messages[c.messages.length - 1];
+  return {
+    ...summary(c),
+    last: last ? { from: last.from, preview: previewOf(last), time: last.time } : null,
+    unread: c.messages.filter((m) => m.from !== name && !(m.readBy || []).includes(name)).length,
+  };
+};
+const publicUsers = () => [...users.values()].map((u) => ({ name: u.name, online: !!u.socketId && u.active, lastSeen: u.lastSeen || null }));
+const onlineId = (name) => users.get(name)?.socketId;
+const emitTo = (names, event, payload) => {
+  for (const n of names) {
+    const sid = onlineId(n);
+    if (sid) io.to(sid).emit(event, payload);
+  }
+};
+const broadcastUsers = () => io.emit('users', publicUsers());
+const endCall = (a, b) => { inCall.delete(a); inCall.delete(b); };
+
+// Javob ko'rinishida chiqadigan qisqa matn
+function previewOf(m) {
+  switch (m.kind) {
+    case 'text': return String(m.text || '').slice(0, 120);
+    case 'sticker': return '🧩 Stiker';
+    case 'voice': return '🎙 Ovozli xabar';
+    case 'vnote': return '⏺ Dumaloq video';
+    case 'photo': return '📷 Rasm';
+    case 'video': return '🎬 Video';
+    case 'pack': return '🧩 Stiker guruhi';
+    default: return '';
+  }
+}
+
+const isDataUrl = (v, prefix) => typeof v === 'string' && v.startsWith(`data:${prefix}`) && v.length < 12 * 1024 * 1024;
+const clampDuration = (d) => Math.min(300, Number(d) || 0);
+
+// Xabar turiga qarab tarkibni tekshirish. Noto'g'ri bo'lsa null qaytaradi.
+function buildContent(m) {
+  switch (m.kind) {
+    case 'text': {
+      const text = String(m.text || '').trim().slice(0, 4000);
+      return text ? { text } : null;
+    }
+    case 'sticker': {
+      if (typeof m.image === 'string') {
+        const fromLibrary = libPaths.has(m.image);
+        if (!fromLibrary && (!STICKER_RE.test(m.image) || m.image.length > MAX_IMAGE_CHARS)) return null;
+        const content = { image: m.image };
+        if (m.packRef && m.packRef.id) {
+          content.packRef = { id: String(m.packRef.id).slice(0, 60), name: String(m.packRef.name || '').slice(0, 40) };
+        }
+        return content;
+      }
+      const s = String(m.sticker || '').slice(0, 16);
+      return s ? { sticker: s } : null;
+    }
+    case 'voice':
+      return isDataUrl(m.audio, 'audio/') ? { audio: m.audio, duration: clampDuration(m.duration) } : null;
+    case 'pack': {
+      const set = cleanSet(m.pack, MAX_PACK_STICKERS);
+      return set ? { pack: set } : null;
+    }
+    case 'photo':
+      return typeof m.image === 'string' && /^data:image\/(png|webp|gif|jpeg);base64,/.test(m.image) && m.image.length <= MAX_PHOTO_CHARS
+        ? { image: m.image } : null;
+    case 'video':
+      return isDataUrl(m.video, 'video/') ? { video: m.video, duration: clampDuration(m.duration) } : null;
+    case 'vnote':
+      return isDataUrl(m.video, 'video/') ? { video: m.video, duration: clampDuration(m.duration) } : null;
+    default:
+      return null;
+  }
+}
+
+// Parolni vaqt bo'yicha taxmin qilib bo'lmaydigan usulda solishtiradi
+const digest = (v) => crypto.createHash('sha256').update(String(v)).digest();
+const passwordOk = (v) => !APP_PASSWORD || crypto.timingSafeEqual(digest(v || ''), digest(APP_PASSWORD));
+
+// Qo'ng'iroq uchun STUN/TURN. TURN kalitlari faqat serverda turadi, klientga vaqtinchalik ruxsat beriladi.
+const STUN = [{ urls: 'stun:stun.l.google.com:19302' }];
+async function iceServers() {
+  const { CF_TURN_KEY_ID, CF_TURN_API_TOKEN, TURN_URL, TURN_USERNAME, TURN_CREDENTIAL } = process.env;
+  if (CF_TURN_KEY_ID && CF_TURN_API_TOKEN) {
+    try {
+      const r = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${CF_TURN_KEY_ID}/credentials/generate-ice-servers`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${CF_TURN_API_TOKEN}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ttl: 14400 }),
+        signal: AbortSignal.timeout(4000),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return [...STUN, ...[(await r.json()).iceServers].flat()];
+    } catch (err) { console.error('TURN olinmadi:', err.message); }
+  }
+  if (TURN_URL) return [...STUN, { urls: TURN_URL.split(','), username: TURN_USERNAME, credential: TURN_CREDENTIAL }];
+  return STUN;
+}
+
+io.on('connection', (socket) => {
+  let me = null;
+  let wrongTries = 0;
+  let upload = null; // yuklanayotgan stiker to'plami
+  const dropUpload = () => {
+    if (upload) fs.rmSync(path.join(LIB_DIR, upload.dir), { recursive: true, force: true });
+    upload = null;
+  };
+
+  socket.on('register', async (data, ack = () => {}) => {
+    const { name: rawName, password } = data && typeof data === 'object' ? data : { name: data };
+    const name = String(rawName || '').trim().slice(0, 24);
+    if (name.length < 2) return ack({ ok: false, error: "Ism kamida 2 harf bo'lsin" });
+    if (!passwordOk(password)) {
+      wrongTries++;
+      await new Promise((r) => setTimeout(r, password ? 1000 : 0)); // terib topishni sekinlashtiradi
+      ack({ ok: false, needPassword: true, error: password ? "Parol noto'g'ri" : 'Suhbat parolini kiriting' });
+      if (wrongTries >= 8) socket.disconnect(true);
+      return;
+    }
+    // Qayta ulanish (server qayta ishga tushishi, internet uzilishi) uchun ismni qayta olishga ruxsat beramiz.
+    // Suhbat paroli umumiy, shuning uchun ism egaligi alohida tekshirilmaydi.
+    users.set(name, { name, socketId: socket.id, active: true, lastSeen: Date.now() });
+    scheduleSave();
+    me = name;
+    broadcastUsers();
+    ack({
+      ok: true,
+      name,
+      chats: [...chats.values()].filter((c) => isMember(c, name)).map((c) => summaryFor(c, name)),
+      users: publicUsers(),
+      fileKey: FILE_KEY,
+    });
+  });
+
+  socket.on('open_direct', (to, ack) => {
+    if (!me || to === me || !users.has(to)) return ack({ ok: false });
+    const id = directId(me, to);
+    if (!chats.has(id)) {
+      const chat = { id, type: 'direct', name: to, members: new Set([me, to]), messages: [] };
+      chats.set(id, chat);
+      scheduleSave();
+      emitTo([me, to], 'chat_added', summary(chat));
+    }
+    ack({ ok: true, chat: summary(chats.get(id)) });
+  });
+
+  socket.on('create_group', ({ name, members } = {}, ack) => {
+    if (!me) return ack({ ok: false });
+    const title = String(name || '').trim().slice(0, 40);
+    if (!title) return ack({ ok: false, error: 'Guruh nomi kerak' });
+    const set = new Set([me, ...(Array.isArray(members) ? members : []).filter((m) => users.has(m))]);
+    const id = 'g:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const chat = { id, type: 'group', name: title, members: set, messages: [] };
+    chats.set(id, chat);
+    scheduleSave();
+    emitTo([...set], 'chat_added', summary(chat));
+    ack({ ok: true, chat: summary(chat) });
+  });
+
+  socket.on('history', (chatId, ack) => {
+    const c = chats.get(chatId);
+    if (!me || !c || !isMember(c, me)) return ack({ ok: false, messages: [] });
+    pruneOldMessages();
+    ack({ ok: true, messages: c.messages });
+  });
+
+  socket.on('send_message', (m = {}, ack = () => {}) => {
+    const c = chats.get(m.chatId);
+    if (!me || !c || !isMember(c, me)) return ack({ ok: false });
+    const content = buildContent(m);
+    if (!content) return ack({ ok: false, error: "Noto'g'ri xabar" });
+
+    const msg = {
+      id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+      chatId: c.id,
+      from: me,
+      time: Date.now(),
+      kind: m.kind,
+      ...content,
+      readBy: [], // xabarni o'qiganlar ro'yxati
+    };
+    // Javob: nusxa olinadi (asl xabar keyin o'chsa ham ko'rinishi uchun)
+    if (typeof m.replyTo === 'string') {
+      const target = c.messages.find((x) => x.id === m.replyTo);
+      if (target) msg.reply = { id: target.id, from: target.from, preview: previewOf(target) };
+    }
+    c.messages.push(msg);
+    if (c.messages.length > MAX_MESSAGES) c.messages.shift();
+    scheduleSave();
+
+    const recipients = c.id === GENERAL_ID ? [...users.keys()] : [...c.members];
+    emitTo(recipients, 'message', { chatId: c.id, msg });
+    ack({ ok: true });
+  });
+
+  // Chatni o'qish: boshqalarning xabarlariga "o'qildi" belgisini qo'yamiz
+  socket.on('mark_read', ({ chatId } = {}) => {
+    const c = chats.get(chatId);
+    if (!me || !c || !isMember(c, me)) return;
+    const ids = [];
+    for (const msg of c.messages) {
+      if (msg.from === me) continue;
+      if (!Array.isArray(msg.readBy)) msg.readBy = [];
+      if (!msg.readBy.includes(me)) {
+        msg.readBy.push(me);
+        ids.push(msg.id);
+      }
+    }
+    if (ids.length === 0) return;
+    scheduleSave();
+    const recipients = c.id === GENERAL_ID ? [...users.keys()] : [...c.members];
+    emitTo(recipients, 'messages_read', { chatId: c.id, reader: me, ids });
+  });
+
+  socket.on('get_library', (data, ack = () => {}) => ack(me ? allSets() : []));
+
+  // ---- Foydalanuvchi stiker to'plamini yuklashi (bittadan fayl) ----
+  socket.on('set_start', (data, ack = () => {}) => {
+    const name = String((data || {}).name || '').trim().slice(0, 40);
+    if (!me || !name) return ack({ ok: false, error: "To'plam nomi kerak" });
+    if (userSets.length >= MAX_USER_SETS) return ack({ ok: false, error: "To'plamlar soni chegaraga yetdi" });
+    dropUpload();
+    upload = { dir: 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, files: [], bytes: 0 };
+    fs.mkdirSync(path.join(LIB_DIR, upload.dir), { recursive: true });
+    ack({ ok: true });
+  });
+  socket.on('set_file', (data, ack = () => {}) => {
+    const { ext, bytes } = data || {};
+    if (!upload || !Buffer.isBuffer(bytes) || !Object.hasOwn(SIGNATURES, ext)) return ack({ ok: false });
+    if (upload.files.length >= MAX_SET_STICKERS || bytes.length > MAX_UPLOAD_BYTES
+      || userBytes() + upload.bytes + bytes.length > MAX_USER_BYTES || !SIGNATURES[ext](bytes)) return ack({ ok: false });
+    const file = `${String(upload.files.length + 1).padStart(3, '0')}.${ext}`; // nomni server beradi
+    fs.writeFileSync(path.join(LIB_DIR, upload.dir, file), bytes);
+    upload.files.push(`/lib/${upload.dir}/${file}`);
+    upload.bytes += bytes.length;
+    ack({ ok: true });
+  });
+  socket.on('set_finish', (data, ack = () => {}) => {
+    if (!upload || upload.files.length === 0) {
+      dropUpload();
+      return ack({ ok: false, error: 'Yaroqli stiker fayli topilmadi' });
+    }
+    const set = { id: `lib:${upload.dir}`, name: upload.name, owner: me, stickers: upload.files, bytes: upload.bytes };
+    userSets.push(set);
+    upload = null;
+    saveUserSets();
+    ack({ ok: true, id: set.id });
+  });
+  // Egasi to'plamdan ayrim stikerlarni o'chiradi; hech narsa qolmasa, to'plam ham o'chadi
+  socket.on('set_remove', (data, ack = () => {}) => {
+    const { id, stickers } = data || {};
+    const set = userSets.find((s) => s.id === id && s.owner === me);
+    if (!me || !set || !Array.isArray(stickers)) return ack({ ok: false });
+    const gone = set.stickers.filter((p) => stickers.includes(p)); // faqat shu to'plam fayllari
+    for (const p of gone) {
+      const file = path.join(LIB_DIR, set.id.slice(4), path.basename(p));
+      try { set.bytes -= fs.statSync(file).size; } catch { /* fayl allaqachon yo'q */ }
+      fs.rmSync(file, { force: true });
+    }
+    set.stickers = set.stickers.filter((p) => !gone.includes(p));
+    if (set.stickers.length === 0) {
+      fs.rmSync(path.join(LIB_DIR, set.id.slice(4)), { recursive: true, force: true });
+      userSets = userSets.filter((s) => s !== set);
+    }
+    saveUserSets();
+    ack({ ok: true });
+  });
+  socket.on('set_delete', (data, ack = () => {}) => {
+    const set = userSets.find((s) => s.id === (data || {}).id && s.owner === me);
+    if (!me || !set) return ack({ ok: false });
+    fs.rmSync(path.join(LIB_DIR, set.id.slice(4)), { recursive: true, force: true });
+    userSets = userSets.filter((s) => s !== set);
+    saveUserSets();
+    ack({ ok: true });
+  });
+
+  // ---- Stiker to'plamlari ----
+  // To'plam serverda bor-yo'qligini tekshiradi (bor bo'lsa qayta yuklanmaydi)
+  socket.on('has_pack', (data, ack = () => {}) => {
+    const { id, sig } = data || {};
+    const p = me && packStore.get(String(id));
+    if (!p || p.sig !== sig) return ack({ exists: false });
+    p.at = Date.now();
+    savePackStore();
+    ack({ exists: true });
+  });
+  socket.on('save_pack', (data, ack = () => {}) => {
+    if (!me) return ack({ ok: false });
+    const set = cleanSet(data, MAX_SET_STICKERS);
+    if (!set) return ack({ ok: false, error: "Noto'g'ri to'plam" });
+    const old = packStore.get(set.id);
+    if (!old || old.owner === me) { // boshqa odamning to'plamini o'zgartirmaymiz
+      packStore.set(set.id, { ...set, owner: me, sig: setSig(set.stickers), at: Date.now() });
+      savePackStore();
+    }
+    ack({ ok: true });
+  });
+  socket.on('get_pack', (data, ack = () => {}) => {
+    const p = me && packStore.get(String((data || {}).id));
+    ack(p ? { ok: true, pack: { id: p.id, name: p.name, stickers: p.stickers } } : { ok: false });
+  });
+
+  // Faqat o'zi yozgan matnli xabarni tahrirlash mumkin
+  socket.on('edit_message', ({ chatId, msgId, text } = {}, ack = () => {}) => {
+    const c = chats.get(chatId);
+    if (!me || !c || !isMember(c, me)) return ack({ ok: false });
+    const msg = c.messages.find((x) => x.id === msgId);
+    if (!msg || msg.from !== me || msg.kind !== 'text') {
+      return ack({ ok: false, error: "Bu xabarni tahrirlab bo'lmaydi" });
+    }
+    const newText = String(text || '').trim().slice(0, 4000);
+    if (!newText) return ack({ ok: false, error: "Matn bo'sh bo'lmasin" });
+    msg.text = newText;
+    msg.edited = true;
+    // Shu xabarga javoblarda ko'rinadigan nusxani ham yangilaymiz
+    for (const x of c.messages) {
+      if (x.reply && x.reply.id === msg.id) x.reply.preview = previewOf(msg);
+    }
+    scheduleSave();
+    const recipients = c.id === GENERAL_ID ? [...users.keys()] : [...c.members];
+    emitTo(recipients, 'message_edited', { chatId: c.id, id: msg.id, text: newText });
+    ack({ ok: true });
+  });
+
+  // ---- Qo'ng'iroq signalizatsiyasi (WebRTC) ----
+  // Ilova ekranda turibdimi yoki fonga o'tdimi
+  socket.on('presence', ({ active } = {}) => {
+    const u = me && users.get(me);
+    if (!u || u.socketId !== socket.id || u.active === !!active) return;
+    u.active = !!active;
+    u.lastSeen = Date.now();
+    scheduleSave();
+    broadcastUsers();
+  });
+  socket.on('get_ice', async (data, ack = () => {}) => ack(me ? await iceServers() : []));
+  socket.on('call_invite', ({ to, video } = {}, ack = () => {}) => {
+    if (!me || to === me || !users.has(to)) return ack({ ok: false, error: 'Foydalanuvchi topilmadi' });
+    if (!onlineId(to)) return ack({ ok: false, error: 'Foydalanuvchi hozir oflayn' });
+    if (inCall.has(me) || inCall.has(to)) return ack({ ok: false, error: 'Chiziq band' });
+    inCall.set(me, to);
+    inCall.set(to, me);
+    emitTo([to], 'call_incoming', { from: me, video: !!video });
+    ack({ ok: true });
+  });
+  socket.on('call_accept', ({ to } = {}) => {
+    if (me && inCall.get(to) === me) emitTo([to], 'call_accepted', { from: me });
+  });
+  socket.on('call_reject', ({ to } = {}) => {
+    if (!me || inCall.get(to) !== me) return;
+    endCall(me, to);
+    emitTo([to], 'call_rejected', { from: me });
+  });
+  socket.on('call_end', ({ to } = {}) => {
+    if (!me || inCall.get(me) !== to) return;
+    endCall(me, to);
+    emitTo([to], 'call_ended', { from: me });
+  });
+  socket.on('call_signal', ({ to, data } = {}) => {
+    if (me && inCall.get(me) === to) emitTo([to], 'call_signal', { from: me, data });
+  });
+
+  socket.on('disconnect', () => {
+    dropUpload();
+    if (!me) return;
+    const u = users.get(me);
+    if (!u || u.socketId !== socket.id) return; // shu odam boshqa ulanish bilan qaytgan
+    u.socketId = null;
+    if (u.active) u.lastSeen = Date.now();
+    scheduleSave();
+    const peer = inCall.get(me);
+    if (peer) {
+      endCall(me, peer);
+      emitTo([peer], 'call_ended', { from: me });
+    }
+    broadcastUsers();
+  });
+});
+
+server.listen(PORT, () => console.log(`Server ishga tushdi: http://localhost:${PORT}`));

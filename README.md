@@ -1,0 +1,67 @@
+# Messenger — loyiha tavsifi
+
+O'z dizayniga ega suhbat **veb-ilovasi** (telefonda bosh ekranga qo'shsa bo'ladi): kichik guruh yoki ikki kishi uchun. Interfeys o'zbek tilida.
+
+## Texnologiyalar
+- **Server:** Node.js (v26 da sinovdan o'tgan, 18+ ishlashi kerak), Express, Socket.IO. Bitta fayl: `server.js`.
+- **Klient:** bitta fayl `public/index.html` (HTML + CSS + oddiy JavaScript, framework yo'q).
+- **Qo'ng'iroq:** WebRTC, STUN `stun.l.google.com:19302` (TURN yo'q).
+- **Animatsiyali stikerlar:** `.tgs` (gzip + Lottie JSON), `public/vendor/lottie_light.min.js`.
+- **Saqlash:** `data.json` (chat va xabarlar, 24 soatdan keyin o'chadi), `data-packs.json` (yuborilgan stiker to'plamlari, 24 soat). Brauzerda IndexedDB (`messenger-store`: `mystickers`, `packs`, `installedPacks`), ism `localStorage`da.
+
+## Ishga tushirish
+```
+npm install
+npm start            # http://localhost:3000  (PORT va DATA_FILE muhit o'zgaruvchilari bor)
+```
+Internetdan ochish (HTTPS kerak, aks holda mikrofon/kamera ishlamaydi):
+```
+cloudflared tunnel --url http://localhost:3000
+```
+Bu bepul tunnel manzili har safar o'zgaradi. Doimiy manzil uchun xosting (Render, Railway va h.k.) kerak.
+
+## Funksiyalar
+- Ism bilan kirish, onlayn/oflayn holati
+- Shaxsiy chat, guruh, "Umumiy" chat
+- Matn (ko'p qatorli: Shift+Enter), javob (reply), tahrirlash, o'qildi belgisi (✓ / ✓✓)
+- Emoji; stikerlar: rasm, animatsiyali `.tgs`, video `.webm`; tayyor to'plamlar; o'z guruhlarim; stikerni bosganda to'plam ochiladi
+- Ovozli xabar, dumaloq video xabar, galereyadan rasm va video (video 480px gacha kichraytiriladi, 60 soniya)
+- Ovozli va video qo'ng'iroq (faqat shaxsiy chatda)
+
+## Stiker kutubxonasi
+`library/library.json`:
+```json
+[{ "id": "lib:s016", "name": "To'plam nomi", "stickers": ["/lib/s016/001.tgs", "..."] }]
+```
+Fayllar `library/<papka>/` ichida (`.tgs`, `.webm`, `.webp`). Server ularni `/lib/...` da beradi. Yangi to'plam: papka qo'shing va `library.json`ga yozing, serverni qayta ishga tushiring.
+
+Foydalanuvchi ilovadagi **"＋ To'plam yuklash"** tugmasi bilan ham to'plam qo'sha oladi (bitta to'plamning `.tgs/.webm/.webp/.png` fayllarini tanlaydi, 120 tagacha, har biri 1 MB gacha). Ular `library/u…/` va `library/user-sets.json`da saqlanadi, egasi o'chira oladi.
+
+Stiker paneli: yuqorida rasmli bo'limlar (⭐ sevimlilar, 👤 mening stikerlarim, to'plamlar, ＋ yuklash). Stikerni bosib turish yoki o'ng tugma katta ko'rinishni ochadi. Oxirgilar va sevimlilar brauzerda saqlanadi (IndexedDB: recentStickers, favStickers). To'plamga ixtiyoriy icon maydoni berish mumkin.
+
+## Socket hodisalari
+Klient → server: `register`, `open_direct`, `create_group`, `history`, `send_message`, `edit_message`, `mark_read`, `get_library`, `set_start`, `set_file`, `set_finish`, `set_delete`, `has_pack`, `save_pack`, `get_pack`, `call_invite`, `call_accept`, `call_reject`, `call_end`, `call_signal`.
+
+Server → klient: `users`, `chat_added`, `message`, `message_edited`, `messages_read`, `library_changed`, `call_incoming`, `call_accepted`, `call_rejected`, `call_ended`, `call_signal`.
+
+`send_message` turlari (`kind`): `text`, `sticker` (`image` — data URL yoki `/lib/...`, `packRef`), `voice` (`audio`), `vnote` (`video`), `photo` (`image`), `video` (`video`), `pack` (`pack`), ixtiyoriy `replyTo`.
+
+## Cheklovlar
+- Suhbat paroli bitta va umumiy (APP_PASSWORD). Bo'sh qoldirilsa, havolani bilgan har kim kiradi.
+- Har bir xabar va fayl server orqali o'tadi; shifrlanmagan (HTTPS faqat tunnel orqali).
+- TURN kalitlari qo'yilmasa, mobil internetda qo'ng'iroq ulanmasligi mumkin.
+- Bildirishnoma (push) yo'q.
+- iPhone Safari'da qayta yozilgan videoda ovoz bo'lmasligi mumkin (sinovdan o'tmagan).
+
+## Sozlamalar (muhit o'zgaruvchilari)
+| Nomi | Vazifasi |
+|---|---|
+| APP_PASSWORD | Suhbat paroli |
+| CF_TURN_KEY_ID, CF_TURN_API_TOKEN | Cloudflare TURN (qo'ng'iroq mobil internetda ulanishi uchun) |
+| TURN_URL, TURN_USERNAME, TURN_CREDENTIAL | Boshqa TURN server |
+| PORT, DATA_FILE, LIB_DIR | Port va fayllar joyi |
+
+Render uchun render.yaml tayyor. Bepul tarifda disk vaqtinchalik: server qayta ishga tushsa, xabarlar va ilova ichida yuklangan to'plamlar o'chadi. Doimiy to'plamlarni library/ ga qo'shing.
+
+## Keyingi ishlar uchun g'oyalar
+Parol/PIN bilan kirish, doimiy xosting va ma'lumotlar bazasi, TURN server, push-bildirishnoma, xabarni o'chirish.
