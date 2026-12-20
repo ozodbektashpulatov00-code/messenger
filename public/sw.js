@@ -1,10 +1,11 @@
-// Ilova qobig'ini telefonda saqlaydi: server uxlab yotganda ham kalkulyator darhol ochiladi.
-// Avval saqlangan nusxa beriladi, orqada serverdan yangisi olinadi (keyingi ochilishda ko'rinadi).
-const CACHE = 'shell-v1';
-const SHELL = ['/', '/calc.js', '/manifest.json', '/icon-192.png', '/icon-512.png', '/vendor/lottie_light.min.js', '/socket.io/socket.io.js'];
+// Ilova qobig'ini telefonda saqlaydi: server uxlab yotganda ham kalkulyator ochiladi.
+// Sahifaning o'zi avval serverdan so'raladi (yangilik darhol ko'rinsin); javob kechiksa, saqlangan nusxa beriladi.
+const CACHE = 'shell-v2';
+const SHELL = ['/', '/calc.js?v=2', '/manifest.json', '/icon-192.png', '/icon-512.png', '/vendor/lottie_light.min.js', '/socket.io/socket.io.js'];
+const WAIT_MS = 2500;
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -18,22 +19,23 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  // Socket ulanishi va stikerlar keshlanmaydi (stikerlarni brauzer o'zi saqlaydi)
-  if (url.pathname.startsWith('/socket.io/') && url.pathname !== '/socket.io/socket.io.js') return;
-  if (url.pathname.startsWith('/lib/')) return;
-  const key = e.request.mode === 'navigate' ? '/' : url.pathname;
-  if (!SHELL.includes(key)) return;
+  const page = e.request.mode === 'navigate';
+  const key = page ? '/' : url.pathname + url.search;
+  if (!SHELL.includes(key)) return; // socket ulanishi va stikerlar bu yerda saqlanmaydi
 
-  e.respondWith(caches.open(CACHE).then(async (cache) => {
+  e.respondWith((async () => {
+    const cache = await caches.open(CACHE);
     const cached = await cache.match(key);
     const fresh = fetch(e.request).then((res) => {
-      if (res.ok) cache.put(key, res.clone());
+      if (res.ok) e.waitUntil(cache.put(key, res.clone()));
       return res;
     });
-    if (cached) {
-      e.waitUntil(fresh.catch(() => {}));
-      return cached;
-    }
-    return fresh;
-  }));
+    if (!cached) return fresh;
+    e.waitUntil(fresh.catch(() => {}));
+    if (!page) return cached;
+    return Promise.race([
+      fresh.then((res) => (res.ok ? res : cached), () => cached), // uxlab yotgan server 503 beradi
+      new Promise((resolve) => setTimeout(resolve, WAIT_MS, cached)),
+    ]);
+  })());
 });

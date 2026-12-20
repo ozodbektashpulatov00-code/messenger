@@ -74,10 +74,16 @@
 #calc .eq{background:var(--ca);color:#fff}
 #calc .ex.m{font-size:clamp(26px,8.5vw,40px)}
 #calc .ex.s{font-size:clamp(22px,6.5vw,30px)}
+#calc .ex span{position:relative}
+#calc .ex .cur::after,#calc .ex .cur0::before{content:'';position:absolute;top:14%;bottom:10%;width:2px;background:var(--ca);animation:calcCur 1.1s steps(1) infinite}
+#calc .ex .cur::after{right:-1px}
+#calc .ex .cur0::before{left:-1px}
+@keyframes calcCur{50%{opacity:0}}
 #calc .w{grid-column:span 2}
 #calc button.down{transform:scale(.95);filter:brightness(.92)}`;
 
   let box, expr = '', done = false;
+  let cur = 0; // kursor: shu o'ringa yoziladi va undan oldingi belgi o'chadi
   let exEl, reEl; // ekran elementlari bir marta topiladi
   const show = (ex, re) => {
     exEl.textContent = ex;
@@ -87,35 +93,65 @@
   function paint() {
     const v = /[-+*/%]/.test(expr.slice(1)) ? calculate(expr) : null;
     show(pretty(expr) || '0', v !== null && Number.isFinite(v) ? '= ' + grouped(clean(v)) : '');
-    exEl.scrollTop = exEl.scrollHeight;
+    if (expr) {
+      // Har bir belgi alohida: raqamga tegilsa, kursor undan keyinga qo'yiladi
+      exEl.replaceChildren(...[...expr].map((ch, i) => {
+        const s = document.createElement('span');
+        s.textContent = pretty(ch);
+        s.dataset.i = i;
+        if (i === cur - 1) s.className = 'cur';
+        else if (i === 0 && cur === 0) s.className = 'cur0';
+        return s;
+      }));
+    }
+    if (cur === expr.length) exEl.scrollTop = exEl.scrollHeight;
+  }
+  // Ekranga tegish: eng yaqin belgi topiladi, uning chap yoki o'ng tomoniga kursor qo'yiladi
+  function placeCursor(e) {
+    if (!expr) return;
+    if (done) { done = false; cur = expr.length; paint(); }
+    let best = null, dist = Infinity;
+    for (const s of exEl.children) {
+      const r = s.getBoundingClientRect();
+      const dx = Math.max(r.left - e.clientX, 0, e.clientX - r.right), dy = Math.max(r.top - e.clientY, 0, e.clientY - r.bottom);
+      const d = dy * 10 + dx;
+      if (d < dist) { dist = d; best = { i: +s.dataset.i, left: e.clientX < r.left }; }
+    }
+    cur = best ? best.i + (best.left ? 0 : 1) : expr.length;
+    paint();
   }
   function press(k) {
-    if (k === 'C') expr = '';
-    else if (k === '<') expr = done ? '' : expr.slice(0, -1);
+    if (done && k !== '=') cur = expr.length;
+    let left = expr.slice(0, cur), right = expr.slice(cur);
+    if (k === 'C') left = right = '';
+    else if (k === '<') left = done ? '' : left.slice(0, -1);
     else if (k === '=') {
       const v = calculate(expr);
       if (v === null) return;
-      if (!Number.isFinite(v)) { expr = ''; done = false; return show("Nolga bo'lib bo'lmaydi", ''); }
+      if (!Number.isFinite(v)) { expr = ''; cur = 0; done = false; return show("Nolga bo'lib bo'lmaydi", ''); }
       const before = pretty(expr);
       expr = clean(v);
+      cur = expr.length;
       done = true;
       return show(grouped(expr), before);
     } else if (/[0-9.]/.test(k)) {
-      if (done) expr = '';
-      const last = expr.match(/[\d.]*$/)[0];
-      if (k === '.' && last.includes('.')) return;
-      if (/%$/.test(expr) || expr.length >= 60) return;
-      if (last === '0' && k !== '.') expr = expr.slice(0, -1);
-      expr += k === '.' && !last ? '0.' : k;
+      if (done) left = '';
+      const last = left.match(/[\d.]*$/)[0];
+      if (k === '.' && (last + right.match(/^[\d.]*/)[0]).includes('.')) return;
+      if (/%$/.test(left) || expr.length >= 60) return;
+      if (last === '0' && k !== '.') left = left.slice(0, -1);
+      left += k === '.' && !last ? '0.' : k;
     } else if (k === '%') {
-      if (!/\d\.?$/.test(expr)) return;
-      expr += k;
+      if (!/\d\.?$/.test(left) || /^[\d.%]/.test(right)) return;
+      left += k;
     } else {
-      if (!expr) { if (k !== '-') return; } // manfiy son bilan boshlash mumkin
-      else if (/[-+*/]$/.test(expr)) expr = expr.slice(0, -1);
-      if (!expr && k !== '-') return paint();
-      expr += k;
+      if (!left) { if (k !== '-') return; } // manfiy son bilan boshlash mumkin
+      else if (/[-+*/]$/.test(left)) left = left.slice(0, -1);
+      if (left || k === '-') left += k;
+      right = right.replace(/^[-+*/]/, ''); // ikkita amal yonma-yon turmasin
     }
+    expr = left + right;
+    cur = left.length;
     done = false;
     paint();
     if (hash(expr) === CODE) setTimeout(() => { if (hash(expr) === CODE) api.onUnlock(); }, 200);
@@ -140,6 +176,7 @@
       box.innerHTML = '<div class="in"><div class="scr"><div class="ex" aria-live="polite">0</div><div class="re"></div></div><div class="keys"></div></div>';
       exEl = box.querySelector('.ex');
       reEl = box.querySelector('.re');
+      exEl.parentElement.onclick = placeCursor;
       const keys = box.querySelector('.keys');
       const names = { C: 'Tozalash', '<': "O'chirish", '/': "Bo'lish", '*': "Ko'paytirish", '-': 'Ayirish', '+': "Qo'shish", '=': 'Hisoblash', '%': 'Foiz' };
       for (const k of 'C<%/789*456-123+0.=') {
@@ -171,6 +208,7 @@
       box?.remove();
       box = null;
       expr = '';
+      cur = 0;
     },
   };
   window.Calc = api;

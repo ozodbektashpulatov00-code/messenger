@@ -37,9 +37,15 @@ Bu bepul tunnel manzili har safar o'zgaradi. Doimiy manzil uchun xosting (Render
 - Chat foni: chat ochiq turganda tanlangan fon (rang yoki rasm) chatdagi hammaga ko'rinadi va serverda (`data.json`) saqlanadi; chat ochilmaganda tanlangan fon faqat shu brauzerda, umumiy fon qo'yilmagan chatlar uchun
 - Profil rasmi (Sozlamalar → Profil rasmi; 192px kvadrat, `data.json`da saqlanadi) va oxirgi faollik vaqti
 
+## Xabarlar yo'qolmasligi
+- Yuborilgan xabar avval telefonda navbatda turadi (🕓, IndexedDB `messenger-cache`), server qabul qilgach ketadi. Uzilishda o'zi qayta yuboriladi, `cid` takrorlanishning oldini oladi.
+- Bepul xosting diskni o'chirib yuboradi, shuning uchun telefonlar oxirgi 24 soat nusxasini saqlab, qayta ulanganda serverga qaytaradi (`sync`, `restore_message`, `chat_refresh`). O'chirilgan xabarlar tiklanmaydi.
+- Bir ism bir nechta qurilmada ochiq bo'lsa, xabar hammasiga boradi (`devices`).
+
 ## Kalkulyator
+- Misoldagi raqamga tegilsa, kursor o'sha yerga qo'yiladi: ⌫ o'sha raqamni o'chiradi, yangi raqam o'sha yerga yoziladi. `calc.js` o'zgarsa, `index.html` va `sw.js` dagi `?v=` raqamini oshiring.
 - `public/calc.js`: tugma barmoq tekkan zahoti ishlaydi, titraydi; ⌫ ni bosib tursa hammasi tozalanadi; uzun misolda shrift kichrayadi.
-- `public/sw.js` (Service Worker): ilova fayllari telefonda saqlanadi, shuning uchun Render bepul tarifida server uxlab yotganda ham kalkulyator darhol ochiladi. Yangi versiya orqada yuklanadi va keyingi ochilishda ko'rinadi. Ilova fayllari ro'yxati o'zgarsa, `CACHE` nomini oshiring (`shell-v2`).
+- `public/sw.js` (Service Worker): ilova fayllari telefonda saqlanadi, shuning uchun Render bepul tarifida server uxlab yotganda ham kalkulyator darhol ochiladi. Yangi versiya orqada yuklanadi va keyingi ochilishda ko'rinadi. Ilova fayllari ro'yxati o'zgarsa, `CACHE` nomini oshiring (`public/sw.js`).
 - Server javoblari gzip bilan siqiladi (`compression`).
 
 ## Stiker kutubxonasi

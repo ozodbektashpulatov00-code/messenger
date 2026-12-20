@@ -15,7 +15,10 @@ const VIDEO_USERS = (process.env.VIDEO_USERS || '').split(',').map((s) => s.trim
 const videoFor = (name) => (VIDEO_URL && (!VIDEO_USERS.length || VIDEO_USERS.includes(name)) ? VIDEO_URL : null);
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, { maxHttpBufferSize: 12 * 1024 * 1024 }); // video/ovoz uchun
+const io = new Server(server, {
+  maxHttpBufferSize: 12 * 1024 * 1024, // video/ovoz uchun
+  pingTimeout: 45000, // sekin internetda katta video yuborilayotganda ulanish uzilmasin
+});
 
 app.use(require('compression')()); // HTML/JS 3-4 barobar kichikroq yuklanadi
 // sw.js har doim yangisi tekshirilsin (ilova yangilansa, telefondagi nusxa ham yangilanadi)
@@ -61,9 +64,12 @@ function saveUserSets() {
   io.emit('library_changed');
 }
 
-const users = new Map();    // name -> { name, socketId }
+const users = new Map();    // name -> { name, lastSeen, avatar }
+const devices = new Map();  // name -> Map(socketId -> ekranda turibdimi); bir ism bir nechta qurilmada ochiq bo'lishi mumkin
 const chats = new Map();    // chatId -> { id, type, name, members:Set, messages:[] }
-const inCall = new Map();   // name -> peer name
+const inCall = new Map();   // name -> { peer, sid }; sid — qo'ng'iroqdagi qurilma (javob berilguncha null)
+
+const gone = new Map();     // hamma uchun o'chirilgan xabar id -> vaqt (tiklanib qolmasin)
 
 const GENERAL_ID = 'general';
 const MAX_MESSAGES = 1000;
@@ -107,10 +113,10 @@ function load() {
   try {
     const raw = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
     for (const c of raw.chats || []) chats.set(c.id, { ...c, members: new Set(c.members || []) });
-    for (const u of raw.users || []) users.set(u.name, { name: u.name, socketId: null, lastSeen: u.lastSeen, avatar: u.avatar || null });
+    for (const u of raw.users || []) users.set(u.name, { name: u.name, lastSeen: u.lastSeen, avatar: u.avatar || null });
     // Eski ma'lumotda vaqt yo'q: oxirgi xabar vaqti olinadi
     for (const c of chats.values()) for (const m of c.messages) {
-      const u = users.get(m.from) || { name: m.from, socketId: null, lastSeen: 0 };
+      const u = users.get(m.from) || { name: m.from, lastSeen: 0 };
       u.lastSeen = Math.max(u.lastSeen || 0, m.time);
       users.set(m.from, u);
     }
@@ -143,6 +149,7 @@ function pruneOldMessages() {
     }
   }
   if (changed) scheduleSave();
+  for (const [id, at] of gone) if (at < cutoff) gone.delete(id);
   let packsChanged = false;
   for (const [id, p] of packStore) {
     if (p.at < cutoff) {
@@ -172,20 +179,58 @@ const summaryFor = (c, name) => {
   };
 };
 const publicUsers = () => [...users.values()].map((u) => ({
-  name: u.name, online: !!u.socketId && u.active, lastSeen: u.lastSeen || null, avatar: u.avatar || null,
+  name: u.name, online: [...(devices.get(u.name)?.values() || [])].some(Boolean), lastSeen: u.lastSeen || null, avatar: u.avatar || null,
 }));
 const recipientsOf = (c) => (c.id === GENERAL_ID ? [...users.keys()] : [...c.members]);
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👏', '🙏'];
 const MAX_AVATAR_CHARS = 120000;
 const CHAT_BGS = ['std', 'tong', 'oqshom', 'bog', 'img'];
 const MAX_BG_CHARS = 3000000;
-const onlineId = (name) => users.get(name)?.socketId;
+const socketsOf = (name) => [...(devices.get(name)?.keys() || [])];
 const emitTo = (names, event, payload) => {
   for (const n of names) {
-    const sid = onlineId(n);
-    if (sid) io.to(sid).emit(event, payload);
+    const ids = socketsOf(n);
+    if (ids.length) io.to(ids).emit(event, payload);
   }
 };
+// Qo'ng'iroq hodisasi faqat gaplashayotgan qurilmaga boradi (hali javob berilmagan bo'lsa — hammasiga)
+const emitCall = (name, event, payload) => {
+  const sid = inCall.get(name)?.sid;
+  if (sid) io.to(sid).emit(event, payload);
+  else emitTo([name], event, payload);
+};
+
+// ---- Server qayta ishga tushganda suhbatlarni tiklash ----
+// Bepul xostingda disk o'chib ketadi, shuning uchun telefonlar oxirgi 24 soatlik nusxani saqlab,
+// qayta ulanganda serverda yo'q xabarlarni qaytaradi.
+const hiddenIds = new Map(); // ism -> Set(faqat o'zidan o'chirgan xabarlar)
+const MSG_ID_RE = /^[a-z0-9]{6,24}$/;
+const validName = (n) => typeof n === 'string' && n.trim() === n && n.length >= 2 && n.length <= 24;
+function ensureChat(info, me) {
+  if (!info || typeof info.id !== 'string') return null;
+  const old = chats.get(info.id);
+  if (old) return isMember(old, me) ? old : null;
+  const members = Array.isArray(info.members) ? [...new Set(info.members)].slice(0, 50) : [];
+  if (!members.includes(me) || !members.every(validName)) return null;
+  const direct = info.type === 'direct' && members.length === 2 && directId(...members) === info.id;
+  const name = String(info.name || '').trim().slice(0, 40);
+  if (!direct && !(info.type === 'group' && /^g:[a-z0-9]{6,24}$/.test(info.id) && name)) return null;
+  for (const n of members) if (!users.has(n)) users.set(n, { name: n, lastSeen: null, avatar: null });
+  const chat = { id: info.id, type: direct ? 'direct' : 'group', name: direct ? members.find((n) => n !== me) : name, members: new Set(members), messages: [] };
+  chats.set(chat.id, chat);
+  scheduleSave();
+  emitTo(members, 'chat_added', summary(chat));
+  broadcastUsers();
+  return chat;
+}
+const refreshTimers = new Map();
+function refreshChat(c) {
+  clearTimeout(refreshTimers.get(c.id));
+  refreshTimers.set(c.id, setTimeout(() => {
+    refreshTimers.delete(c.id);
+    for (const n of recipientsOf(c)) emitTo([n], 'chat_refresh', summaryFor(c, n));
+  }, 500));
+}
 const broadcastUsers = () => io.emit('users', publicUsers());
 const endCall = (a, b) => { inCall.delete(a); inCall.delete(b); };
 
@@ -279,7 +324,7 @@ io.on('connection', (socket) => {
 
   socket.on('register', async (data, ack = () => {}) => {
     const { name: rawName, password } = data && typeof data === 'object' ? data : { name: data };
-    const name = String(rawName || '').trim().slice(0, 24);
+    const name = String(rawName || '').trim().slice(0, 24).trim();
     if (name.length < 2) return ack({ ok: false, error: "Ism kamida 2 harf bo'lsin" });
     if (!passwordOk(password)) {
       wrongTries++;
@@ -290,7 +335,10 @@ io.on('connection', (socket) => {
     }
     // Qayta ulanish (server qayta ishga tushishi, internet uzilishi) uchun ismni qayta olishga ruxsat beramiz.
     // Suhbat paroli umumiy, shuning uchun ism egaligi alohida tekshirilmaydi.
-    users.set(name, { name, socketId: socket.id, active: true, lastSeen: Date.now(), avatar: users.get(name)?.avatar || null });
+    if (me && me !== name) devices.get(me)?.delete(socket.id);
+    users.set(name, { name, lastSeen: Date.now(), avatar: users.get(name)?.avatar || null });
+    if (!devices.has(name)) devices.set(name, new Map());
+    devices.get(name).set(socket.id, true);
     scheduleSave();
     me = name;
     broadcastUsers();
@@ -337,8 +385,12 @@ io.on('connection', (socket) => {
   });
 
   socket.on('send_message', (m = {}, ack = () => {}) => {
-    const c = chats.get(m.chatId);
-    if (!me || !c || !isMember(c, me)) return ack({ ok: false });
+    if (!me || !m) return ack({ ok: false, retry: true });
+    const c = chats.get(m.chatId) || ensureChat({ ...m.chat, id: m.chatId }, me);
+    if (!c || !isMember(c, me)) return ack({ ok: false, error: 'Suhbat topilmadi' });
+    // Aloqa uzilib qayta yuborilgan xabar ikki marta chiqmasin
+    const cid = typeof m.cid === 'string' && MSG_ID_RE.test(m.cid) ? m.cid : null;
+    if (cid && c.messages.some((x) => x.cid === cid && x.from === me)) return ack({ ok: true });
     const content = buildContent(m);
     if (!content) return ack({ ok: false, error: "Noto'g'ri xabar" });
 
@@ -349,6 +401,7 @@ io.on('connection', (socket) => {
       time: Date.now(),
       kind: m.kind,
       ...content,
+      ...(cid ? { cid } : {}),
       readBy: [], // xabarni o'qiganlar ro'yxati
     };
     // Javob: nusxa olinadi (asl xabar keyin o'chsa ham ko'rinishi uchun)
@@ -364,6 +417,65 @@ io.on('connection', (socket) => {
 
     const recipients = c.id === GENERAL_ID ? [...users.keys()] : [...c.members];
     emitTo(recipients, 'message', { chatId: c.id, msg });
+    ack({ ok: true });
+  });
+
+  // Telefondagi nusxa bilan solishtirish: serverda yo'q xabarlar so'raladi
+  socket.on('sync', (data, ack = () => {}) => {
+    if (!me) return ack({ ok: false });
+    const { chats: list, gone: goneList, hidden } = data || {};
+    for (const id of (Array.isArray(goneList) ? goneList : []).slice(0, 2000)) if (MSG_ID_RE.test(id) && !gone.has(id)) gone.set(id, Date.now());
+    if (!hiddenIds.has(me)) hiddenIds.set(me, new Set());
+    const mine = hiddenIds.get(me);
+    for (const id of (Array.isArray(hidden) ? hidden : []).slice(0, 2000)) if (MSG_ID_RE.test(id)) mine.add(id);
+    // Boshqa telefon oldinroq qaytarib qo'ygan bo'lsa ham, o'chirilganlari o'chirilganicha qoladi
+    for (const c of chats.values()) {
+      if (!isMember(c, me)) continue;
+      const before = c.messages.length;
+      c.messages = c.messages.filter((m) => !(m.from === me && gone.has(m.id)));
+      let changed = c.messages.length !== before;
+      for (const m of c.messages) if (mine.has(m.id) && visibleTo(m, me)) { m.hiddenFor = [...(m.hiddenFor || []), me]; changed = true; }
+      if (changed) { scheduleSave(); refreshChat(c); }
+    }
+    const want = {}, wantBg = [];
+    for (const info of (Array.isArray(list) ? list : []).slice(0, 200)) {
+      const c = ensureChat(info, me);
+      if (!c) continue;
+      const have = new Set(c.messages.map((m) => m.id));
+      const ids = (Array.isArray(info.ids) ? info.ids : []).slice(0, MAX_MESSAGES)
+        .filter((id) => MSG_ID_RE.test(id) && !have.has(id) && !gone.has(id));
+      if (ids.length) want[c.id] = ids;
+      if (!c.bgv && info.bgv) wantBg.push(c.id);
+    }
+    ack({ ok: true, want, wantBg });
+  });
+  socket.on('restore_message', ({ chatId, msg } = {}, ack = () => {}) => {
+    const c = chats.get(chatId);
+    const now = Date.now();
+    if (!me || !c || !isMember(c, me) || !msg || !MSG_ID_RE.test(msg.id) || gone.has(msg.id) || !validName(msg.from)
+      || (c.id !== GENERAL_ID && !c.members.has(msg.from))
+      || !(msg.time > now - MESSAGE_TTL_MS && msg.time < now + 60000)
+      || c.messages.some((x) => x.id === msg.id || (msg.cid && x.cid === msg.cid && x.from === msg.from))) return ack({ ok: false });
+    const content = buildContent(msg);
+    if (!content) return ack({ ok: false });
+    const names = (v) => (Array.isArray(v) ? [...new Set(v.filter(validName))].slice(0, 50) : []);
+    const out = { id: msg.id, chatId: c.id, from: msg.from, time: msg.time, kind: msg.kind, ...content, readBy: names(msg.readBy) };
+    if (typeof msg.cid === 'string' && MSG_ID_RE.test(msg.cid)) out.cid = msg.cid;
+    if (msg.edited) out.edited = true;
+    if (typeof msg.fwd === 'string') out.fwd = msg.fwd.slice(0, 24);
+    if (msg.reply && typeof msg.reply === 'object') {
+      out.reply = { id: String(msg.reply.id || '').slice(0, 24), from: String(msg.reply.from || '').slice(0, 24), preview: String(msg.reply.preview || '').slice(0, 120) };
+    }
+    const reactions = {};
+    for (const e of REACTIONS) { const n = names(msg.reactions?.[e]); if (n.length) reactions[e] = n; }
+    if (Object.keys(reactions).length) out.reactions = reactions;
+    const hiddenFor = [...hiddenIds].filter(([, ids]) => ids.has(msg.id)).map(([n]) => n);
+    if (hiddenFor.length) out.hiddenFor = hiddenFor;
+    const at = c.messages.findIndex((x) => x.time > out.time);
+    c.messages.splice(at < 0 ? c.messages.length : at, 0, out);
+    if (c.messages.length > MAX_MESSAGES) c.messages.shift();
+    scheduleSave();
+    refreshChat(c);
     ack({ ok: true });
   });
 
@@ -512,6 +624,7 @@ io.on('connection', (socket) => {
     if (forAll) {
       if (msg.from !== me) return ack({ ok: false, error: "Faqat o'z xabaringizni hamma uchun o'chirish mumkin" });
       c.messages = c.messages.filter((x) => x !== msg);
+      gone.set(msg.id, Date.now());
       for (const x of c.messages) {
         if (x.reply && x.reply.id === msg.id) x.reply.preview = "🗑 O'chirilgan xabar";
       }
@@ -561,8 +674,9 @@ io.on('connection', (socket) => {
   });
 
   // Chat foni: chatdagi hammaga ko'rinadi. Rasm bo'lsa data URL (1600px gacha).
-  socket.on('set_chat_bg', ({ chatId, bg } = {}, ack = () => {}) => {
+  socket.on('set_chat_bg', ({ chatId, bg, restore } = {}, ack = () => {}) => {
     const c = chats.get(chatId);
+    if (restore && c?.bgv) return ack({ ok: true }); // tiklash yangi fonni bosib ketmasin
     if (!me || !c || !isMember(c, me) || !bg || typeof bg !== 'object') return ack({ ok: false });
     if (!CHAT_BGS.includes(bg.id)) return ack({ ok: false });
     const clean = { id: bg.id, dim: Math.max(0, Math.min(85, Math.round(Number(bg.dim) || 0))) };
@@ -574,7 +688,7 @@ io.on('connection', (socket) => {
     c.bg = clean;
     c.bgv = Date.now();
     scheduleSave();
-    emitTo(recipientsOf(c), 'chat_bg', { chatId: c.id, bg: clean, bgv: c.bgv, by: me });
+    emitTo(recipientsOf(c), 'chat_bg', { chatId: c.id, bg: clean, bgv: c.bgv, by: me, quiet: !!restore });
     ack({ ok: true });
   });
   socket.on('get_chat_bg', ({ chatId } = {}, ack = () => {}) => {
@@ -599,8 +713,9 @@ io.on('connection', (socket) => {
   // Ilova ekranda turibdimi yoki fonga o'tdimi
   socket.on('presence', ({ active } = {}) => {
     const u = me && users.get(me);
-    if (!u || u.socketId !== socket.id || u.active === !!active) return;
-    u.active = !!active;
+    const mine = devices.get(me);
+    if (!u || !mine?.has(socket.id) || mine.get(socket.id) === !!active) return;
+    mine.set(socket.id, !!active);
     u.lastSeen = Date.now();
     scheduleSave();
     broadcastUsers();
@@ -608,42 +723,52 @@ io.on('connection', (socket) => {
   socket.on('get_ice', async (data, ack = () => {}) => ack(me ? await iceServers() : []));
   socket.on('call_invite', ({ to, video } = {}, ack = () => {}) => {
     if (!me || to === me || !users.has(to)) return ack({ ok: false, error: 'Foydalanuvchi topilmadi' });
-    if (!onlineId(to)) return ack({ ok: false, error: 'Foydalanuvchi hozir oflayn' });
+    if (!socketsOf(to).length) return ack({ ok: false, error: 'Foydalanuvchi hozir oflayn' });
     if (inCall.has(me) || inCall.has(to)) return ack({ ok: false, error: 'Chiziq band' });
-    inCall.set(me, to);
-    inCall.set(to, me);
+    inCall.set(me, { peer: to, sid: socket.id });
+    inCall.set(to, { peer: me, sid: null });
     emitTo([to], 'call_incoming', { from: me, video: !!video });
     ack({ ok: true });
   });
   socket.on('call_accept', ({ to } = {}) => {
-    if (me && inCall.get(to) === me) emitTo([to], 'call_accepted', { from: me });
+    const mine = inCall.get(me);
+    if (!me || mine?.peer !== to || mine.sid) return;
+    mine.sid = socket.id;
+    for (const sid of socketsOf(me)) if (sid !== socket.id) io.to(sid).emit('call_taken'); // boshqa qurilmalar jiringlamasin
+    emitCall(to, 'call_accepted', { from: me });
   });
   socket.on('call_reject', ({ to } = {}) => {
-    if (!me || inCall.get(to) !== me) return;
+    const mine = inCall.get(me);
+    if (!me || mine?.peer !== to || mine.sid) return;
+    emitCall(to, 'call_rejected', { from: me });
+    for (const sid of socketsOf(me)) if (sid !== socket.id) io.to(sid).emit('call_taken');
     endCall(me, to);
-    emitTo([to], 'call_rejected', { from: me });
   });
   socket.on('call_end', ({ to } = {}) => {
-    if (!me || inCall.get(me) !== to) return;
+    const mine = inCall.get(me);
+    if (!me || mine?.peer !== to || (mine.sid && mine.sid !== socket.id)) return;
+    emitCall(to, 'call_ended', { from: me });
     endCall(me, to);
-    emitTo([to], 'call_ended', { from: me });
   });
   socket.on('call_signal', ({ to, data } = {}) => {
-    if (me && inCall.get(me) === to) emitTo([to], 'call_signal', { from: me, data });
+    const mine = inCall.get(me);
+    if (me && mine?.peer === to && mine.sid === socket.id) emitCall(to, 'call_signal', { from: me, data });
   });
 
   socket.on('disconnect', () => {
     dropUpload();
     if (!me) return;
     const u = users.get(me);
-    if (!u || u.socketId !== socket.id) return; // shu odam boshqa ulanish bilan qaytgan
-    u.socketId = null;
-    if (u.active) u.lastSeen = Date.now();
+    const mine = devices.get(me);
+    if (!u || !mine?.has(socket.id)) return;
+    if (mine.get(socket.id)) u.lastSeen = Date.now();
+    mine.delete(socket.id);
+    if (!mine.size) devices.delete(me);
     scheduleSave();
-    const peer = inCall.get(me);
-    if (peer) {
-      endCall(me, peer);
-      emitTo([peer], 'call_ended', { from: me });
+    const callNow = inCall.get(me);
+    if (callNow && (callNow.sid === socket.id || (!callNow.sid && !devices.has(me)))) {
+      emitCall(callNow.peer, 'call_ended', { from: me });
+      endCall(me, callNow.peer);
     }
     broadcastUsers();
   });

@@ -234,6 +234,11 @@ input:not([type=range]):focus{border-color:var(--accent)}
 .call-foot .round.red{background:var(--red)}
 #callBox.audio #camBtn,#callBox.audio #flipBtn{display:none}
 @media (min-width:701px) and (orientation:landscape){#remoteVideo{object-fit:contain}}
+/* Aloqa holati */
+#netBar{position:fixed;left:50%;top:calc(70px + env(safe-area-inset-top));transform:translateX(-50%);z-index:45;width:max-content;max-width:94vw;display:flex;align-items:center;gap:9px;padding:9px 16px;border-radius:14px;background:#3b2c14;color:#ffe2b0;font-size:14px;box-shadow:0 6px 20px rgba(10,5,16,.35);pointer-events:none}
+#netBar::before{content:'';flex:none;width:13px;height:13px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:netSpin .9s linear infinite}
+@keyframes netSpin{to{transform:rotate(1turn)}}
+.msg.pending{opacity:.72}
 #busy{display:none;position:fixed;top:calc(76px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);background:var(--panel);color:var(--text);border:1px solid var(--line);padding:10px 18px;border-radius:14px;z-index:41;box-shadow:0 6px 20px rgba(10,5,16,.35);font-size:14px;white-space:nowrap}
 
 /* Kalkulyatordan chatga o'tish: yurakcha ichida O va Z */
@@ -290,7 +295,7 @@ input:not([type=range]):focus{border-color:var(--accent)}
 </style>
 </head>
 <body>
-<script src="/calc.js"></script>
+<script src="/calc.js?v=2"></script>
 <script>
 // Android ilova kalkulyatorni o'zida ko'rsatib, saytni ?u=1 bilan ochadi
 // Chatga o'tish animatsiyasi. Harflar: Fleur De Leah shrifti (SIL Open Font License). Ekranga tegilsa, darhol o'tadi.
@@ -457,6 +462,8 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
   </div>
 </div>
 
+<div id="netBar" role="status" hidden></div>
+
 <!-- Xabar menyusi -->
 <div id="msgMenu"></div>
 
@@ -533,6 +540,30 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
 <script src="/socket.io/socket.io.js"></script>
 <script>
 const socket = io();
+// ---------- Ishonchli ulanish ----------
+// Server ismni tanimaguncha (ready) hech narsa jo'natilmaydi: aks holda u rad etilib, yo'qolib qoladi.
+let ready = false;
+let waiting = [];
+const rawEmit = socket.emit.bind(socket);
+const DROP = ['typing', 'presence', 'mark_read', 'call_signal', 'call_reject', 'call_end', 'call_accept'];
+socket.emit = (ev, ...args) => {
+  if (ready || ev === 'register') return rawEmit(ev, ...args);
+  if (ev === 'call_invite') args.at(-1)?.({ ok: false, error: "Internet aloqasi yo'q. Biroz kutib, qayta urining." });
+  else if (!DROP.includes(ev)) waiting.push([ev, args]);
+  return socket;
+};
+let netTimer = null;
+function showNet() {
+  clearTimeout(netTimer);
+  if (ready) { $('netBar').hidden = true; return; }
+  netTimer = setTimeout(() => {
+    if (ready || (!me && !wantLogin)) return;
+    $('netBar').textContent = navigator.onLine === false ? "Internet yo'q. Ulanish kutilmoqda..."
+      : me ? "Ulanmoqda... Xabarlar o'zi yuboriladi" : "Server uyg'onmoqda, 1 daqiqagacha kuting...";
+    $('netBar').hidden = false;
+  }, 1500);
+}
+socket.on('disconnect', () => { ready = false; showNet(); });
 const $ = (id) => document.getElementById(id);
 
 let me = null;
@@ -564,11 +595,18 @@ const credentials = (name) => ({ name, password: $('passInput').value });
 
 // Parol qo'yilgan bo'lsa, stiker fayllari ham faqat kirganlarga ochiladi
 const setFileKey = (res) => { if (res.fileKey) document.cookie = `fk=${res.fileKey}; path=/lib; max-age=31536000; samesite=lax`; };
+let wantLogin = false;
 function login() {
   const name = $('nameInput').value.trim();
   $('loginErr').textContent = '';
+  wantLogin = true;
+  showNet();
+  if (!socket.connected) return socket.connect(); // ulangach, 'connect' hodisasi davom ettiradi
   socket.emit('register', credentials(name), (res) => {
+    if (me) return;
+    wantLogin = false;
     if (!res.ok) {
+      $('netBar').hidden = true;
       $('loginErr').textContent = res.error;
       if (res.needPassword) {
         $('passInput').hidden = false;
@@ -586,6 +624,7 @@ function login() {
     chats = res.chats;
     $('meName').textContent = me;
     $('login').style.display = 'none';
+    onReady(res);
     renderSidebar();
     loadLibrary();
   });
@@ -595,7 +634,8 @@ $('logoutBtn').onclick = () => {
   if (!confirm('Suhbatdan chiqasizmi?')) return;
   localStorage.removeItem('auto');
   localStorage.removeItem('pass');
-  location.reload();
+  localStorage.removeItem('myAvatar');
+  cacheClear().finally(() => location.reload());
 };
 function enterChat() {
   Calc.hide();
@@ -803,6 +843,7 @@ function openChat(id, focusId = null) {
   socket.emit('history', id, (res) => {
     if (id !== currentChat) return;
     messages[id] = res.messages || [];
+    cacheMsgs(messages[id]);
     renderMessages();
     markReadNow();
     if (focusId) focusMsg(focusId);
@@ -1032,6 +1073,7 @@ function msgEl(m) {
   const media = m.kind === 'photo' || m.kind === 'video';
   d.className = 'msg' + (m.from === me ? ' mine' : '') + (bare ? ' bare' : '') + (media ? ' media' : '');
   if (mode && mode.msg.id === m.id) d.classList.add('selected');
+  if (m.pending) d.classList.add('pending');
   if (m.from !== me && chatOf(m.chatId)?.type !== 'direct') {
     const s = document.createElement('div');
     s.className = 'sender';
@@ -1123,12 +1165,14 @@ function renderMessages() {
   const box = $('messages');
   box.innerHTML = '';
   (messages[currentChat] || []).forEach((m) => box.appendChild(msgEl(m)));
+  outbox.filter((o) => o.chatId === currentChat).forEach((o) => box.appendChild(msgEl(pendingMsg(o))));
   sweepAnims();
   box.scrollTop = box.scrollHeight;
 }
 
 // ---------- O'qildi belgisi (✓ yuborildi, ✓✓ o'qildi) ----------
 function applyTick(el, m) {
+  if (m.pending) { el.textContent = '🕓'; el.title = 'Yuborilmoqda'; return; }
   const readers = (m.readBy || []).filter((n) => n !== me);
   el.textContent = readers.length ? '✓✓' : '✓';
   el.classList.toggle('read', readers.length > 0);
@@ -1148,8 +1192,22 @@ window.addEventListener('focus', markReadNow);
 // ---------- Xabar menyusi, javob berish, tahrirlash ----------
 let swallowClick = false; // bosib turgandan keyingi "click" hisobga olinmaydi
 
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch { // ayrim telefonlarda ilova ichida ruxsat berilmaydi
+    const t = document.createElement('textarea');
+    t.value = text;
+    t.style.cssText = 'position:fixed;opacity:0';
+    document.body.appendChild(t);
+    t.select();
+    document.execCommand('copy');
+    t.remove();
+  }
+  notice('📋 Nusxalandi');
+}
 function closeMsgMenu() { $('msgMenu').style.display = 'none'; }
 function openMsgMenu(m, x, y) {
+  if (m.pending) { if (confirm("Xabar hali yuborilmadi. Bekor qilinsinmi?")) dropPending(m.cid); return; }
   const menu = $('msgMenu');
   menu.innerHTML = '';
   const add = (label, fn) => {
@@ -1171,7 +1229,7 @@ function openMsgMenu(m, x, y) {
   add('↩️ Javob yozish', () => startReply(m));
   add('↪️ Uzatish', () => openForward(m));
   if (m.from === me && m.kind === 'text') add('✏️ Tahrirlash', () => startEdit(m));
-  if (m.kind === 'text') add('📋 Nusxa olish', () => navigator.clipboard?.writeText(m.text).catch(() => {}));
+  if (m.kind === 'text') add('📋 Nusxa olish', () => copyText(m.text));
   if (m.kind === 'sticker' && m.image) add("🧩 To'plamni ko'rish", () => openSetView(m));
   if (m.from === me) add("🗑 Hamma uchun o'chirish", () => deleteMsg(m, true));
   add(m.from === me ? "🙈 Faqat o'zimdan o'chirish" : "🗑 O'zimdan o'chirish", () => deleteMsg(m, false));
@@ -1285,13 +1343,11 @@ function openForward(m) {
 }
 function forwardTo(m, chatId) {
   $('fwdBox').style.display = 'none';
-  const payload = { chatId, kind: m.kind, fwd: m.fwd || m.from };
+  const payload = { kind: m.kind, fwd: m.fwd || m.from };
   for (const k of FWD_FIELDS) if (m[k] !== undefined) payload[k] = m[k];
-  socket.emit('send_message', payload, (res) => {
-    if (res && !res.ok) return alert(res.error || "Uzatib bo'lmadi");
-    notice('↪️ Uzatildi');
-  });
   if (chatId !== currentChat) openChat(chatId);
+  sendTo(chatId, payload, null);
+  notice('↪️ Uzatildi');
 }
 $('fwdClose').onclick = () => { $('fwdBox').style.display = 'none'; };
 $('fwdBox').onclick = (e) => { if (e.target === $('fwdBox')) $('fwdBox').style.display = 'none'; };
@@ -1375,6 +1431,7 @@ async function avatarFrom(file) {
 function setAvatar(image) {
   socket.emit('set_avatar', { image }, (res) => {
     if (!res?.ok) return alert(res?.error || "Rasmni saqlab bo'lmadi");
+    try { if (image) localStorage.setItem('myAvatar', image); else localStorage.removeItem('myAvatar'); } catch { /* joy yo'q */ }
     notice(image ? '✅ Profil rasmi yangilandi' : 'Profil rasmi olib tashlandi');
   });
 }
@@ -1404,10 +1461,11 @@ $('videoBtn').onclick = () => {
     if (!confirm("Bu bo'limda kattalar uchun (18+) videolar bor.\nSiz 18 yoshdan oshganmisiz?")) return;
     localStorage.setItem('adult18', '1');
   }
+  if (window.AndroidApp) { location.href = videoUrl; return; } // APK uni brauzerda ochadi
   // Bunday saytlar boshqa sayt ichida ochilishni taqiqlaydi, shuning uchun alohida oynada ochiladi
   const w = window.open(videoUrl, '_blank');
   if (w) w.opener = null; // ochilgan sayt bu sahifaga tegolmasin
-  else if (!window.AndroidApp) location.href = videoUrl;
+  else location.href = videoUrl;
 };
 
 // ---------- Guruh ----------
@@ -1424,12 +1482,169 @@ $('newGroupBtn').onclick = () => {
 };
 
 // ---------- Yuborish ----------
-function sendTo(chatId, payload) {
-  const replyTo = takeReply();
-  socket.emit('send_message', { chatId, ...payload, ...(replyTo ? { replyTo } : {}) }, (res) => {
-    if (res && !res.ok) alert(res.error || "Yuborib bo'lmadi");
-  });
+// Xabar avval telefonda saqlanadi va darhol ko'rinadi (🕓), server qabul qilgach o'chiriladi.
+// Internet uzilsa yoki ilova yopilsa ham yo'qolmaydi, ulanganda o'zi ketadi.
+let outbox = [];
+const newCid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+function sendTo(chatId, payload, replyTo = takeReply()) {
+  const c = chatOf(chatId);
+  const o = {
+    cid: newCid(), me, chatId, time: Date.now(),
+    payload: { ...payload, ...(replyTo ? { replyTo } : {}) },
+    chat: c && c.id !== 'general' ? { type: c.type, name: c.name, members: c.members } : undefined,
+  };
+  outbox.push(o);
+  cachePut('out', [o]);
+  if (chatId === currentChat) {
+    const box = $('messages');
+    $('empty')?.remove();
+    box.appendChild(msgEl(pendingMsg(o)));
+    box.scrollTop = box.scrollHeight;
+  }
+  pump();
 }
+function pendingMsg(o) {
+  const r = o.payload.replyTo && (messages[o.chatId] || []).find((m) => m.id === o.payload.replyTo);
+  return { ...o.payload, id: 'p-' + o.cid, cid: o.cid, chatId: o.chatId, from: me, time: o.time, pending: true,
+    ...(r ? { reply: { id: r.id, from: r.from, preview: previewOf(r) } } : {}) };
+}
+function dropPending(cid) {
+  outbox = outbox.filter((o) => o.cid !== cid);
+  cacheDel('out', cid);
+  document.querySelector(`#messages [data-id="p-${cid}"]`)?.remove();
+}
+let pumping = false;
+async function pump() {
+  if (pumping) return;
+  pumping = true;
+  while (ready && outbox.length) {
+    const o = outbox[0];
+    const res = await new Promise((resolve) => {
+      const off = () => resolve(null);
+      const timer = setTimeout(off, 180000);
+      socket.once('disconnect', off);
+      rawEmit('send_message', { ...o.payload, chatId: o.chatId, cid: o.cid, chat: o.chat }, (r) => {
+        clearTimeout(timer);
+        socket.off('disconnect', off);
+        resolve(r);
+      });
+    });
+    if (!res || res.retry) break; // aloqa uzildi: ulangach yana urinadi (takror bo'lsa, server ikkinchisini tashlaydi)
+    dropPending(o.cid);
+    if (!res.ok) {
+      if (o.payload.kind === 'text' && !$('input').value) { $('input').value = o.payload.text; autoGrow(); }
+      alert(res.error || "Yuborib bo'lmadi");
+    }
+  }
+  pumping = false;
+}
+
+// ---------- Telefondagi nusxa (24 soat) ----------
+// Bepul server uxlab uyg'onganda hamma narsani unutadi. Telefonlar oxirgi xabarlarni saqlab, unga qaytaradi.
+const DAY = 24 * 3600 * 1000;
+let cacheDbP = null;
+function cacheDb() {
+  return (cacheDbP ||= new Promise((resolve, reject) => {
+    const req = indexedDB.open('messenger-cache', 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      db.createObjectStore('msgs', { keyPath: 'id' });
+      db.createObjectStore('meta', { keyPath: 'id' }); // { id, chatId, time, size }
+      db.createObjectStore('out', { keyPath: 'cid' });
+      db.createObjectStore('gone', { keyPath: 'id' }); // o'chirilganlar { id, time, all }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  }));
+}
+// Xotira to'lgan yoki taqiqlangan bo'lsa, ilova nusxasiz ishlayveradi
+async function cacheTx(stores, work) {
+  try {
+    const db = await cacheDb();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(stores, 'readwrite');
+      let out;
+      const req = work(tx);
+      if (req) req.onsuccess = () => { out = req.result; };
+      tx.oncomplete = () => resolve(out);
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+  } catch (e) { console.warn('cache', e); return undefined; }
+}
+const cachePut = (store, list) => cacheTx([store], (tx) => { list.forEach((x) => tx.objectStore(store).put(x)); });
+const cacheDel = (store, key) => cacheTx([store], (tx) => { tx.objectStore(store).delete(key); });
+const cacheAll = async (store) => (await cacheTx([store], (tx) => tx.objectStore(store).getAll())) || [];
+const cacheClear = () => cacheTx(['msgs', 'meta', 'out', 'gone'], (tx) => { for (const s of ['msgs', 'meta', 'out', 'gone']) tx.objectStore(s).clear(); });
+const cacheMsgs = (list) => cacheTx(['msgs', 'meta'], (tx) => {
+  for (const m of list) {
+    tx.objectStore('msgs').put(m);
+    tx.objectStore('meta').put({ id: m.id, chatId: m.chatId, time: m.time, size: (m.image || m.video || m.audio || m.text || '').length });
+  }
+});
+const cacheEdit = (id, fn) => cacheTx(['msgs'], (tx) => {
+  const st = tx.objectStore('msgs');
+  const req = st.get(id);
+  req.onsuccess = () => { if (req.result) { fn(req.result); st.put(req.result); } };
+});
+const cacheGone = (id, all) => cacheTx(['msgs', 'meta', 'gone'], (tx) => {
+  tx.objectStore('msgs').delete(id);
+  tx.objectStore('meta').delete(id);
+  tx.objectStore('gone').put({ id, time: Date.now(), all });
+});
+
+// Ism qabul qilingach: kutib turganlar jo'natiladi, server unutgan narsalar qaytariladi
+async function onReady(res) {
+  ready = true;
+  showNet();
+  if (localStorage.getItem('cacheOwner') !== me) {
+    if (localStorage.getItem('cacheOwner')) { await cacheClear(); await kvSet('chatList', []); localStorage.removeItem('myAvatar'); }
+    localStorage.setItem('cacheOwner', me);
+  }
+  const known = new Map(((await kvGet('chatList').catch(() => null)) || []).map((c) => [c.id, c]));
+  const bgvs = new Map();
+  for (const c of known.values()) bgvs.set(c.id, c.bgv || 0);
+  for (const c of chats) { known.set(c.id, c); if (c.bgv) bgvs.set(c.id, c.bgv); }
+  const saved = (await cacheAll('out')).filter((o) => o.me === me && o.time > Date.now() - DAY && !outbox.some((x) => x.cid === o.cid));
+  if (saved.length) { outbox = [...saved, ...outbox].sort((a, b) => a.time - b.time); if (currentChat) renderMessages(); }
+  const meta = await cacheAll('meta');
+  const old = meta.filter((m) => m.time < Date.now() - DAY);
+  const goneAll = await cacheAll('gone');
+  await cacheTx(['msgs', 'meta', 'gone'], (tx) => {
+    for (const m of old) { tx.objectStore('msgs').delete(m.id); tx.objectStore('meta').delete(m.id); }
+    for (const g of goneAll) if (g.time < Date.now() - DAY) tx.objectStore('gone').delete(g.id);
+  });
+  const fresh = meta.filter((m) => m.time >= Date.now() - DAY).sort((a, b) => b.time - a.time);
+  const syncRes = await emitAsync('sync', {
+    chats: [...known.values()].map((c) => ({ id: c.id, type: c.type, name: c.name, members: c.members, bgv: bgvs.get(c.id) || 0,
+      ids: fresh.filter((m) => m.chatId === c.id).map((m) => m.id) })),
+    gone: goneAll.filter((g) => g.all).map((g) => g.id),
+    hidden: goneAll.filter((g) => !g.all).map((g) => g.id),
+  });
+  const held = waiting;
+  waiting = [];
+  for (const [ev, args] of held) socket.emit(ev, ...args);
+  saveChatList();
+  pump();
+  // Profil rasmi va chat foni
+  const ava = localStorage.getItem('myAvatar');
+  if (ava && !users.find((u) => u.name === me)?.avatar) socket.emit('set_avatar', { image: ava });
+  for (const id of syncRes?.wantBg || []) {
+    const v = await kvGet('bg:' + id).catch(() => null);
+    if (v?.bg) socket.emit('set_chat_bg', { chatId: id, bg: v.bg, restore: true });
+  }
+  // Xabarlar: yangilaridan boshlab, jami 60 MB gacha
+  const want = new Set(Object.values(syncRes?.want || {}).flat());
+  let total = 0;
+  for (const m of fresh) {
+    if (!want.has(m.id)) continue;
+    total += m.size;
+    if (total > 60e6 || !ready) break;
+    const msg = await cacheTx(['msgs'], (tx) => tx.objectStore('msgs').get(m.id));
+    if (msg) await Promise.race([emitAsync('restore_message', { chatId: m.chatId, msg }), new Promise((r) => setTimeout(r, 60000))]);
+  }
+}
+const saveChatList = () => kvSet('chatList', chats.filter((c) => c.id !== 'general')
+  .map(({ id, type, name, members, bgv }) => ({ id, type, name, members, bgv }))).catch(() => {});
 function send(payload) {
   if (currentChat) sendTo(currentChat, payload);
 }
@@ -2353,9 +2568,7 @@ async function startVNote() {
     const duration = (Date.now() - c.start) / 1000;
     if (blob.size < 1000) return;
     const reader = new FileReader();
-    reader.onload = () => socket.emit('send_message',
-      { chatId: c.chatId, kind: 'vnote', video: reader.result, duration, ...(c.replyTo ? { replyTo: c.replyTo } : {}) },
-      (res) => res && !res.ok && alert(res.error || "Yuborib bo'lmadi"));
+    reader.onload = () => sendTo(c.chatId, { kind: 'vnote', video: reader.result, duration }, c.replyTo);
     reader.readAsDataURL(blob);
   };
   $('vnPreview').srcObject = stream;
@@ -2663,7 +2876,7 @@ async function loadChatBg(c) {
   }
   if (c.id === currentChat) { paintBg(); if ($('setupBox').style.display === 'flex') renderSetup(); }
 }
-socket.on('chat_bg', ({ chatId, bg, bgv, by }) => {
+socket.on('chat_bg', ({ chatId, bg, bgv, by, quiet }) => {
   sharedBg[chatId] = { bgv, bg };
   const c = chatOf(chatId);
   if (c) c.bgv = bgv;
@@ -2671,7 +2884,7 @@ socket.on('chat_bg', ({ chatId, bg, bgv, by }) => {
   if (chatId === currentChat) {
     paintBg();
     if ($('setupBox').style.display === 'flex') renderSetup();
-    if (by !== me) notice(bg ? `🖼 ${by} chat fonini o'zgartirdi` : `${by} chat fonini olib tashladi`);
+    if (by !== me && !quiet) notice(bg ? `🖼 ${by} chat fonini o'zgartirdi` : `${by} chat fonini olib tashladi`);
   }
 });
 // O'zgarish: chat ochiq bo'lsa — chat foniga (ikkala tomonga), aks holda shaxsiy fonga
@@ -2756,7 +2969,11 @@ kvGet('chatBg').then((v) => { if (v) { chatBg = v; applyBg(); } }).catch(() => {
 // ---------- Server hodisalari ----------
 socket.on('message', ({ chatId, msg }) => {
   if (typingNow[chatId]) delete typingNow[chatId][msg.from]; // yozib bo'ldi
-  (messages[chatId] = messages[chatId] || []).push(msg);
+  cacheMsgs([msg]);
+  if (msg.from === me && msg.cid) dropPending(msg.cid);
+  const list = messages[chatId] = messages[chatId] || [];
+  if (list.some((m) => m.id === msg.id)) return;
+  list.push(msg);
   const c = chatOf(chatId);
   if (c) {
     c.last = { from: msg.from, preview: previewOf(msg), time: msg.time };
@@ -2767,7 +2984,7 @@ socket.on('message', ({ chatId, msg }) => {
     const box = $('messages');
     const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
     $('empty')?.remove();
-    box.appendChild(msgEl(msg));
+    box.insertBefore(msgEl(msg), box.querySelector('.msg.pending'));
     if (atEnd || msg.from === me) box.scrollTop = box.scrollHeight;
     markReadNow();
   }
@@ -2775,6 +2992,7 @@ socket.on('message', ({ chatId, msg }) => {
 });
 socket.on('messages_read', ({ chatId, reader, ids }) => {
   const idSet = new Set(ids);
+  for (const id of ids) cacheEdit(id, (m) => { m.readBy = [...new Set([...(m.readBy || []), reader])]; });
   (messages[chatId] || []).forEach((m) => {
     if (!idSet.has(m.id)) return;
     m.readBy = [...new Set([...(m.readBy || []), reader])];
@@ -2783,6 +3001,7 @@ socket.on('messages_read', ({ chatId, reader, ids }) => {
   });
 });
 socket.on('message_edited', ({ chatId, id, text }) => {
+  cacheEdit(id, (m) => { m.text = text; m.edited = true; });
   (messages[chatId] || []).forEach((m) => {
     if (m.id === id) { m.text = text; m.edited = true; }
     if (m.reply && m.reply.id === id) m.reply.preview = text.slice(0, 120);
@@ -2790,6 +3009,7 @@ socket.on('message_edited', ({ chatId, id, text }) => {
   if (chatId === currentChat) renderMessages();
 });
 socket.on('message_deleted', ({ chatId, id, forAll }) => {
+  cacheGone(id, !!forAll);
   const list = messages[chatId];
   if (list) {
     messages[chatId] = list.filter((m) => m.id !== id);
@@ -2810,6 +3030,7 @@ socket.on('message_deleted', ({ chatId, id, forAll }) => {
   renderSidebar();
 });
 socket.on('message_reacted', ({ chatId, id, reactions }) => {
+  cacheEdit(id, (m) => { m.reactions = reactions; });
   const m = (messages[chatId] || []).find((x) => x.id === id);
   if (!m) return;
   m.reactions = reactions;
@@ -2817,30 +3038,84 @@ socket.on('message_reacted', ({ chatId, id, reactions }) => {
 });
 socket.on('chat_added', (c) => {
   if (!chatOf(c.id)) chats.push(c);
+  saveChatList();
   renderSidebar();
+});
+// Boshqa telefon server unutgan xabarlarni qaytardi
+socket.on('chat_refresh', (sum) => {
+  const c = chatOf(sum.id);
+  if (c) Object.assign(c, sum); else chats.push(sum);
+  renderSidebar();
+  if (sum.id !== currentChat) return;
+  socket.emit('history', sum.id, (h) => {
+    if (!h.ok || sum.id !== currentChat) return;
+    messages[sum.id] = h.messages;
+    cacheMsgs(h.messages);
+    const box = $('messages'), top = box.scrollTop, end = box.scrollHeight - top - box.clientHeight < 160;
+    renderMessages();
+    if (!end) box.scrollTop = top;
+    markReadNow();
+  });
+});
+socket.on('call_taken', () => {
+  incoming = null;
+  $('incoming').style.display = 'none';
+  stopRing();
 });
 socket.on('users', (u) => { users = u; renderSidebar(); renderMyAva(); });
 
 // Server qayta ishga tushsa yoki internet uzilsa, ulanish tiklanganda ismni qayta ro'yxatdan o'tkazamiz
 socket.on('connect', () => {
-  if (!me) return;
-  if (pc || localStream) cleanupCall(); // aloqa uzilganda server qo'ng'iroqni tugatgan
+  if (!me) { if (wantLogin) login(); return; }
+  if (call) cleanupCall(); // aloqa uzilganda server qo'ng'iroqni tugatgan
   socket.emit('register', credentials(me), (res) => {
-    if (!res.ok) return alert(res.error);
+    if (!res.ok) { // parol o'zgargan
+      me = null;
+      $('netBar').hidden = true;
+      $('login').style.display = '';
+      $('passInput').hidden = false;
+      $('loginErr').textContent = res.error;
+      return;
+    }
     setFileKey(res);
     setVideo(res.videoUrl);
     users = res.users;
-    chats = res.chats;
+    // Server qayta ishga tushgan bo'lsa, ochiq suhbatlar ro'yxatdan yo'qolmasin: hozir tiklanadi
+    chats = [...res.chats, ...chats.filter((c) => !res.chats.some((x) => x.id === c.id))];
+    onReady(res);
     renderSidebar();
     loadLibrary();
     const id = currentChat;
     if (id) socket.emit('history', id, (h) => {
       if (!h.ok) return;
       messages[id] = h.messages;
+      cacheMsgs(h.messages);
       if (id === currentChat) { renderMessages(); markReadNow(); }
     });
   });
 });
+
+// Uzoq uzilishdan keyin ilova ekranga qaytsa yoki internet kelsa, kutmasdan ulanadi
+const reconnect = () => { if (!socket.connected && (me || wantLogin)) socket.connect(); };
+addEventListener('online', reconnect);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) reconnect(); });
+addEventListener('offline', showNet);
+navigator.storage?.persist?.().catch(() => {}); // telefon stikerlar va xabarlarni o'zicha tozalamasin
+
+// Android'dagi "orqaga" tugmasi: avval ochiq oynani yopadi. Yopiladigan narsa bo'lmasa — false
+window.appBack = () => {
+  const shown = (id) => getComputedStyle($(id)).display !== 'none';
+  if (document.getElementById('intro')) { document.getElementById('intro').remove(); return true; }
+  if (shown('callBox') || shown('incoming')) return true; // qo'ng'iroq tasodifan uzilmasin
+  if (shown('vnBox')) { finishVNote(true); return true; }
+  if (shown('msgMenu')) { closeMsgMenu(); return true; }
+  if (shown('peekBox')) { closePeek(); return true; }
+  const sheet = [...document.querySelectorAll('.sheet')].reverse().find((s) => getComputedStyle(s).display !== 'none');
+  if (sheet) { sheet.style.display = 'none'; return true; }
+  if (recState) { finishRec(true); return true; }
+  if (document.querySelector('.panel.open')) { closePanels(); return true; }
+  return false;
+};
 </script>
 </body>
 </html>
