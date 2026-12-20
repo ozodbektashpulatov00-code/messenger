@@ -27,6 +27,8 @@ Bu bepul tunnel manzili har safar o'zgaradi. Doimiy manzil uchun xosting (Render
 - Emoji; stikerlar: rasm, animatsiyali `.tgs`, video `.webm`; tayyor to'plamlar; o'z guruhlarim; stikerni bosganda to'plam ochiladi
 - Ovozli xabar, dumaloq video xabar, galereyadan rasm va video (video 480px gacha kichraytiriladi, 60 soniya)
 - Ovozli va video qo'ng'iroq (faqat shaxsiy chatda)
+- Dumaloq video yozishda ⚡ tugmasi: ekran oppoq bo'lib, qorong'ida yuzni yoritadi (`setVnLight`; APK'da `AndroidApp.light` yorqinlikni ham oshiradi)
+- Kalkulyatordan chatga o'tishda yurakcha ichida O va Z animatsiyasi (`playIntro`, ekranga tegilsa o'tib ketadi)
 - "Yozmoqda..." belgisi (chat sarlavhasida va ro'yxatda)
 - Xabarni o'chirish: hamma uchun (faqat o'z xabari) yoki faqat o'zim uchun
 - Reaksiyalar: 👍 ❤️ 😂 😮 😢 🔥 👏 🙏 (har kim bittadan, qayta bossa olib tashlanadi)
