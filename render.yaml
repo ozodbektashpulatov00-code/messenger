@@ -14,6 +14,10 @@ services:
       # Quyidagilarni Render so'raydi, kodga yozilmaydi
       - key: APP_PASSWORD
         sync: false
+      - key: VIDEO_URL        # "Videolar (18+)" bo'limi havolasi; bo'sh bo'lsa tugma chiqmaydi
+        sync: false
+      - key: VIDEO_USERS      # ixtiyoriy: kimlarga ko'rinadi (vergul bilan ismlar); bo'sh — hammaga
+        sync: false
       - key: CF_TURN_KEY_ID
         sync: false
       - key: CF_TURN_API_TOKEN

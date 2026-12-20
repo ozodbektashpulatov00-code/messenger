@@ -228,6 +228,27 @@ input:not([type=range]):focus{border-color:var(--accent)}
 @media (min-width:701px) and (orientation:landscape){#remoteVideo{object-fit:contain}}
 #busy{display:none;position:fixed;top:calc(76px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);background:var(--panel);color:var(--text);border:1px solid var(--line);padding:10px 18px;border-radius:14px;z-index:41;box-shadow:0 6px 20px rgba(10,5,16,.35);font-size:14px;white-space:nowrap}
 
+/* Qo'shimchalar: profil rasmi, reaksiyalar, uzatish, qidiruv, yozmoqda */
+.ava.img{background-size:cover!important;background-position:center!important;color:transparent}
+.fwd{font-size:12px;font-style:italic;color:var(--accent);margin-bottom:3px;white-space:normal}
+.msg.bare .fwd{background:var(--panel2);border-radius:8px;padding:2px 8px;width:fit-content}
+.reacts{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;white-space:normal}
+.reacts button{padding:2px 8px;border-radius:12px;font-size:13px;font-weight:500;background:color-mix(in srgb,currentColor 12%,transparent);color:inherit;line-height:1.5}
+.msg.bare .reacts button{background:var(--panel2);color:var(--text)}
+.reacts button.me{outline:1.5px solid var(--accent);outline-offset:-1.5px}
+#msgMenu .react-bar{display:flex;gap:0;padding:2px 2px 6px;margin-bottom:4px;border-bottom:1px solid var(--line)}
+#msgMenu .react-bar button{padding:6px 5px;font-size:21px;text-align:center;flex:1}
+#chatStatus.typing,.item .last.typing{color:var(--accent);font-style:italic}
+.search{padding:0 12px 6px}
+.search input{padding:9px 14px;border-radius:14px}
+#searchResults .hit{white-space:normal}
+.msg.flash{animation:flash 1.6s ease}
+@keyframes flash{0%,40%{outline:3px solid var(--accent);outline-offset:3px}100%{outline:3px solid transparent;outline-offset:3px}}
+#fwdList{display:flex;flex-direction:column;gap:2px;overflow-y:auto}
+.ava-row{display:flex;align-items:center;gap:10px}
+.ava-row .ava{width:64px;height:64px;border-radius:22px;font-size:26px}
+.ava-row button{flex:1}
+
 @media (min-width:701px){.sheet{align-items:center}.sheet>.card{border-radius:24px}}
 @media (max-width:700px){
   #sidebar{width:100%;border-right:0}
@@ -251,6 +272,8 @@ input:not([type=range]):focus{border-color:var(--accent)}
 const unlocked = new URLSearchParams(location.search).has('u');
 if (unlocked) history.replaceState(null, '', '/');
 else Calc.show();
+// Ilova fayllari telefonda saqlanadi: keyingi safar server uxlab yotsa ham darhol ochiladi
+if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 </script>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-calc" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="3.5"/><path d="M8.5 7.500h7M8.500 12h.1M12 12h.1M15.500 12h.1M8.500 16h.1M12 16h.1M15.500 16h.1"/></symbol><symbol id="i-phone" viewBox="0 0 24 24"><path d="M6.5 3.5 9 4l1.3 4-2 1.6a12 12 0 0 0 6 6l1.6-2 4 1.3.6 2.6a2.5 2.5 0 0 1-2.6 3A15.5 15.5 0 0 1 3.5 6a2.5 2.5 0 0 1 3-2.5Z"/></symbol><symbol id="i-hang" viewBox="0 0 24 24"><path d="M3 14.5c5-5 13-5 18 0l-1.7 2.7-3.8-1.1-.2-2.5a12 12 0 0 0-6.6 0l-.2 2.5-3.8 1.1Z"/></symbol><symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="6" width="12.5" height="12" rx="3.5"/><path d="m15.5 10.5 5.5-3v9l-5.5-3"/></symbol><symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 5.5 8 12l6.5 6.5"/></symbol><symbol id="i-clip" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 14.2a4.3 4.3 0 0 0 7 0M9 9.6v.1M15 9.6v.1"/></symbol><symbol id="i-sticker" viewBox="0 0 24 24"><path d="M12.5 20.5H8A4.5 4.5 0 0 1 3.500 16V8A4.500 4.500 0 0 1 8 3.500h8A4.500 4.500 0 0 1 20.500 8v4.500c-5 0-8 3-8 8Zm0 0 8-8"/></symbol><symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/></symbol><symbol id="i-round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="m10.300 9 4.700 3-4.700 3Z"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19.500v-15M5.500 11 12 4.500l6.500 6.500"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.500 7h15M9.500 7V4.500h5V7M6.500 7l1 12.500h9l1-12.500"/></symbol><symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.200"/><circle cx="9" cy="17" r="2.200"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.500"/><path d="M3 19.500c.5-3.500 3-5 6-5s5.500 1.500 6 5M18.500 7v6M15.500 10h6"/></symbol><symbol id="i-flip" viewBox="0 0 24 24"><path d="M4.500 10a8 8 0 0 1 14-2.500M19.500 14a8 8 0 0 1-14 2.500M18.800 3.500v4h-4M5.200 20.500v-4h4"/></symbol><symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol><symbol id="i-play" viewBox="0 0 24 24"><path d="m8.500 5.500 10 6.500-10 6.500Z" fill="currentColor"/></symbol><symbol id="i-image" viewBox="0 0 24 24"><rect x="3.500" y="4.500" width="17" height="15" rx="4"/><circle cx="9" cy="10" r="1.600"/><path d="m5 17.500 5-4 3 2 3-3 4 4"/></symbol></svg>
 
@@ -271,9 +294,12 @@ else Calc.show();
       <span id="meName"></span>
       <button id="lockBtn" class="icon-btn" aria-label="Kalkulyatorga qaytish" title="Kalkulyatorga qaytish"><svg class="ic" aria-hidden="true"><use href="#i-calc"/></svg></button>
       <button id="newGroupBtn" class="icon-btn" aria-label="Yangi guruh" title="Yangi guruh"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></button>
+      <button id="videoBtn" class="icon-btn" aria-label="Videolar (18+)" title="Videolar (18+)" hidden>🔞</button>
       <button id="setupBtn" class="icon-btn" aria-label="Sozlamalar" title="Sozlamalar"><svg class="ic" aria-hidden="true"><use href="#i-gear"/></svg></button>
     </header>
+    <div class="search"><input id="searchInput" type="search" placeholder="🔍 Qidirish: chat yoki xabar" aria-label="Qidirish" autocomplete="off"></div>
     <div id="lists">
+      <div id="searchResults" hidden></div>
       <div id="chatList"></div>
       <div id="newTalk" class="section">Yangi suhbat boshlash</div>
       <div id="userList"></div>
@@ -379,6 +405,14 @@ else Calc.show();
   </div>
 </div>
 
+<!-- Xabarni uzatish (forward) -->
+<div id="fwdBox" class="sheet">
+  <div class="card">
+    <div class="set-head"><h3>Kimga uzatamiz?</h3><button id="fwdClose" class="icon-btn" aria-label="Yopish"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div id="fwdList"></div>
+  </div>
+</div>
+
 <!-- Xabar menyusi -->
 <div id="msgMenu"></div>
 
@@ -396,9 +430,13 @@ else Calc.show();
 <div id="setupBox" class="sheet">
   <div class="card">
     <div class="set-head"><h3>Sozlamalar</h3><button id="setupClose" class="icon-btn" aria-label="Yopish"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <span class="lbl">Profil rasmi</span>
+    <div class="ava-row"><div id="myAva"></div><button id="avaPick" class="gray">📷 Rasm tanlash</button><button id="avaDel" class="gray">🗑 Olib tashlash</button></div>
+    <input type="file" id="avaFile" accept="image/*" hidden>
     <span class="lbl">Ko'rinish</span>
     <div class="seg" id="themeSeg"><button data-v="auto">Avto</button><button data-v="light">Yorug'</button><button data-v="dark">Tungi</button></div>
-    <span class="lbl">Yozishma foni</span>
+    <span class="lbl" id="bgLbl">Yozishma foni</span>
+    <p class="hint" id="bgHint"></p>
     <div class="swatches" id="bgList"></div>
     <label for="bgDim" id="bgDimLbl">Fon rasmini xiralashtirish</label>
     <input type="range" id="bgDim" min="0" max="85" step="5">
@@ -496,6 +534,7 @@ function login() {
     localStorage.setItem('pass', $('passInput').value);
     localStorage.setItem('auto', '1');
     setFileKey(res);
+    setVideo(res.videoUrl);
     users = res.users;
     chats = res.chats;
     $('meName').textContent = me;
@@ -544,11 +583,41 @@ function avaEl(name, online = false) {
   const hue = [...String(name)].reduce((n, ch) => (n * 31 + ch.codePointAt(0)) % 360, 7);
   d.style.background = `linear-gradient(140deg,hsl(${hue} 48% 52%),hsl(${(hue + 38) % 360} 46% 40%))`;
   d.textContent = [...String(name)][0]?.toUpperCase() || '?';
+  const avatar = users.find((u) => u.name === name)?.avatar;
+  if (avatar) {
+    d.classList.add('img');
+    d.style.backgroundImage = `url("${avatar}")`;
+  }
   return d;
+}
+
+// ---------- "Yozmoqda..." ----------
+const typingNow = {}; // chatId -> { ism: tugash vaqti }
+function typersIn(chatId) {
+  const now = Date.now();
+  return Object.entries(typingNow[chatId] || {}).filter(([, until]) => until > now).map(([n]) => n);
+}
+function typingText(c) {
+  const t = typersIn(c.id);
+  if (!t.length) return '';
+  if (c.type === 'direct') return 'yozmoqda...';
+  return t.length === 1 ? `${t[0]} yozmoqda...` : `${t.length} kishi yozmoqda...`;
+}
+socket.on('typing', ({ chatId, from }) => {
+  (typingNow[chatId] = typingNow[chatId] || {})[from] = Date.now() + 4000;
+  renderSidebar();
+  setTimeout(renderSidebar, 4100);
+});
+let lastTypingSent = 0;
+function notifyTyping() {
+  if (!currentChat || mode?.type === 'edit' || !$('input').value.trim()) return;
+  if (Date.now() - lastTypingSent < 2500) return;
+  lastTypingSent = Date.now();
+  socket.emit('typing', { chatId: currentChat });
 }
 const isOnline = (name) => users.some((u) => u.name === name && u.online);
 const hhmm = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-function item({ title, sub, time, unread, active, online, onclick }) {
+function item({ title, sub, time, unread, active, online, onclick, typing = '', avaName = '' }) {
   const b = document.createElement('button');
   b.className = 'item' + (active ? ' active' : '');
   const span = (cls, text) => { const s = document.createElement('span'); s.className = cls; s.textContent = text; return s; };
@@ -559,9 +628,9 @@ function item({ title, sub, time, unread, active, online, onclick }) {
   top.append(span('name', title), ...(time ? [span('when', hhmm(time))] : []));
   const low = document.createElement('div');
   low.className = 'row';
-  low.append(span('last', sub), ...(unread ? [span('badge', unread > 99 ? '99+' : unread)] : []));
+  low.append(span('last' + (typing ? ' typing' : ''), typing || sub), ...(unread ? [span('badge', unread > 99 ? '99+' : unread)] : []));
   body.append(top, low);
-  b.append(avaEl(title, online), body);
+  b.append(avaEl(avaName || title, online), body);
   b.onclick = onclick;
   return b;
 }
@@ -608,6 +677,7 @@ function renderSidebar() {
       unread: c.unread,
       active: c.id === currentChat,
       online: c.type === 'direct' && isOnline(title),
+      typing: typingText(c),
       onclick: () => openChat(c.id),
     }));
   });
@@ -616,7 +686,7 @@ function renderSidebar() {
   ul.innerHTML = '';
   const known = new Set(chats.filter((c) => c.type === 'direct').map(chatTitle));
   const fresh = users.filter((u) => u.name !== me && !known.has(u.name));
-  $('newTalk').hidden = fresh.length === 0;
+  $('newTalk').hidden = fresh.length === 0 || !$('searchResults').hidden;
   fresh.forEach((u) => ul.appendChild(item({
     title: u.name, sub: u.online ? 'onlayn' : lastSeenText(u.name), online: u.online, onclick: () => openDirect(u.name),
   })));
@@ -649,8 +719,9 @@ function renderTopbar() {
   const on = direct && isOnline(title);
   $('chatTitle').textContent = title;
   $('chatAva').replaceChildren(avaEl(title));
-  $('chatStatus').textContent = direct ? (on ? 'onlayn' : lastSeenText(title)) : c.members.length ? `${c.members.length} a'zo` : 'hamma uchun';
-  $('chatStatus').className = on ? 'on' : '';
+  const typing = typingText(c);
+  $('chatStatus').textContent = typing || (direct ? (on ? 'onlayn' : lastSeenText(title)) : c.members.length ? `${c.members.length} a'zo` : 'hamma uchun');
+  $('chatStatus').className = typing ? 'typing' : on ? 'on' : '';
 }
 
 function openDirect(name) {
@@ -661,7 +732,18 @@ function openDirect(name) {
   });
 }
 
-function openChat(id) {
+// Qidiruvdan kelganda shu xabarga o'tib, uni yoritadi
+function focusMsg(msgId) {
+  const el = document.querySelector(`#messages [data-id="${CSS.escape(msgId)}"]`);
+  if (!el) return notice("Xabar topilmadi (o'chirilgan bo'lishi mumkin)");
+  el.scrollIntoView({ block: 'center' });
+  el.classList.remove('flash');
+  void el.offsetWidth;
+  el.classList.add('flash');
+}
+
+function openChat(id, focusId = null) {
+  if (id === currentChat && focusId && messages[id]) return focusMsg(focusId);
   endMode(true);
   currentChat = id;
   const c = chatOf(id);
@@ -670,10 +752,13 @@ function openChat(id) {
   if (isPhone() && !history.state?.chat) history.pushState({ chat: true }, ''); // telefonning "orqaga" tugmasi suhbatni yopadi
   $('app').classList.add('chatopen');
   closePanels();
+  loadChatBg(c);
   socket.emit('history', id, (res) => {
+    if (id !== currentChat) return;
     messages[id] = res.messages || [];
     renderMessages();
     markReadNow();
+    if (focusId) focusMsg(focusId);
   });
   renderSidebar();
 }
@@ -683,6 +768,7 @@ function leaveChat() {
   closePanels();
   $('app').classList.remove('chatopen');
   currentChat = null;
+  paintBg();
   renderSidebar();
 }
 $('backBtn').onclick = () => { if (history.state?.chat) history.back(); else leaveChat(); };
@@ -905,8 +991,16 @@ function msgEl(m) {
     s.textContent = m.from;
     d.appendChild(s);
   }
+  if (m.fwd) {
+    const f = document.createElement('div');
+    f.className = 'fwd';
+    f.textContent = '↪️ Uzatildi: ' + m.fwd;
+    d.appendChild(f);
+  }
   if (m.reply) d.appendChild(quoteEl(m.reply));
   d.appendChild(contentEl(m));
+  const rx = reactsEl(m);
+  if (rx) d.appendChild(rx);
   const tm = document.createElement('div');
   tm.className = 'time';
   if (m.edited) {
@@ -941,6 +1035,41 @@ function msgEl(m) {
     openMsgMenu(m, e.clientX, e.clientY);
   };
   return d;
+}
+
+// ---------- Reaksiyalar ----------
+const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👏', '🙏'];
+function react(m, emoji) {
+  socket.emit('react', { chatId: m.chatId, msgId: m.id, emoji });
+}
+function reactsEl(m) {
+  const entries = Object.entries(m.reactions || {}).filter(([, n]) => n.length);
+  if (!entries.length) return null;
+  const row = document.createElement('div');
+  row.className = 'reacts';
+  for (const [emoji, names] of entries) {
+    const b = document.createElement('button');
+    b.textContent = `${emoji} ${names.length}`;
+    b.title = names.join(', ');
+    if (names.includes(me)) b.classList.add('me');
+    b.onclick = (e) => { e.stopPropagation(); react(m, emoji); };
+    row.appendChild(b);
+  }
+  return row;
+}
+// Bitta xabarni joyida yangilaydi (ijro etilayotgan boshqa media to'xtamaydi)
+function rerenderMsg(m) {
+  const old = document.querySelector(`#messages [data-id="${CSS.escape(m.id)}"]`);
+  if (!old) return;
+  const media = old.querySelector('audio,video:not(.sticker-img)');
+  if (media && !media.paused) { // ijro to'xtamasin: faqat reaksiya qatori almashtiriladi
+    old.querySelector('.reacts')?.remove();
+    const rx = reactsEl(m);
+    if (rx) old.querySelector('.time').before(rx);
+    return;
+  }
+  old.replaceWith(msgEl(m));
+  sweepAnims();
 }
 
 function renderMessages() {
@@ -982,10 +1111,23 @@ function openMsgMenu(m, x, y) {
     b.onclick = () => { closeMsgMenu(); fn(); };
     menu.appendChild(b);
   };
+  const bar = document.createElement('div');
+  bar.className = 'react-bar';
+  for (const emoji of REACTIONS) {
+    const b = document.createElement('button');
+    b.textContent = emoji;
+    b.setAttribute('aria-label', 'Reaksiya ' + emoji);
+    b.onclick = () => { closeMsgMenu(); react(m, emoji); };
+    bar.appendChild(b);
+  }
+  menu.appendChild(bar);
   add('↩️ Javob yozish', () => startReply(m));
+  add('↪️ Uzatish', () => openForward(m));
   if (m.from === me && m.kind === 'text') add('✏️ Tahrirlash', () => startEdit(m));
   if (m.kind === 'text') add('📋 Nusxa olish', () => navigator.clipboard?.writeText(m.text).catch(() => {}));
   if (m.kind === 'sticker' && m.image) add("🧩 To'plamni ko'rish", () => openSetView(m));
+  if (m.from === me) add("🗑 Hamma uchun o'chirish", () => deleteMsg(m, true));
+  add(m.from === me ? "🙈 Faqat o'zimdan o'chirish" : "🗑 O'zimdan o'chirish", () => deleteMsg(m, false));
   menu.style.display = 'flex';
   menu.style.left = Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + 'px';
   menu.style.top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + 'px';
@@ -1068,6 +1210,159 @@ function takeReply() {
   return id;
 }
 
+// ---------- O'chirish ----------
+function deleteMsg(m, forAll) {
+  const q = forAll ? "Xabar hamma uchun o'chirilsinmi?" : "Xabar faqat sizdan o'chirilsinmi? Boshqalarda qoladi.";
+  if (!confirm(q)) return;
+  socket.emit('delete_message', { chatId: m.chatId, msgId: m.id, forAll }, (res) => {
+    if (res && !res.ok) alert(res.error || "O'chirib bo'lmadi");
+  });
+}
+
+// ---------- Uzatish (forward) ----------
+const FWD_FIELDS = ['text', 'sticker', 'image', 'packRef', 'audio', 'video', 'duration', 'pack'];
+function openForward(m) {
+  const list = $('fwdList');
+  list.innerHTML = '';
+  const sorted = [...chats].sort((a, b) => (b.last?.time || 0) - (a.last?.time || 0));
+  for (const c of sorted) {
+    const title = chatTitle(c);
+    list.appendChild(item({
+      title,
+      sub: c.type === 'direct' ? 'shaxsiy chat' : 'guruh',
+      online: c.type === 'direct' && isOnline(title),
+      onclick: () => forwardTo(m, c.id),
+    }));
+  }
+  $('fwdBox').style.display = 'flex';
+}
+function forwardTo(m, chatId) {
+  $('fwdBox').style.display = 'none';
+  const payload = { chatId, kind: m.kind, fwd: m.fwd || m.from };
+  for (const k of FWD_FIELDS) if (m[k] !== undefined) payload[k] = m[k];
+  socket.emit('send_message', payload, (res) => {
+    if (res && !res.ok) return alert(res.error || "Uzatib bo'lmadi");
+    notice('↪️ Uzatildi');
+  });
+  if (chatId !== currentChat) openChat(chatId);
+}
+$('fwdClose').onclick = () => { $('fwdBox').style.display = 'none'; };
+$('fwdBox').onclick = (e) => { if (e.target === $('fwdBox')) $('fwdBox').style.display = 'none'; };
+
+// ---------- Qidiruv ----------
+let searchSeq = 0, searchTimer = null;
+function renderSearch(q, hits) {
+  const box = $('searchResults');
+  box.innerHTML = '';
+  const low = q.toLowerCase();
+  const head = (t) => { const h = document.createElement('div'); h.className = 'section'; h.textContent = t; box.appendChild(h); };
+  const chatHits = chats.filter((c) => chatTitle(c).toLowerCase().includes(low));
+  const knownDirect = new Set(chats.filter((c) => c.type === 'direct').map(chatTitle));
+  const userHits = users.filter((u) => u.name !== me && !knownDirect.has(u.name) && u.name.toLowerCase().includes(low));
+  if (chatHits.length || userHits.length) head('Chatlar');
+  chatHits.forEach((c) => box.appendChild(item({
+    title: chatTitle(c), sub: c.last ? c.last.preview : "Hali xabar yo'q",
+    online: c.type === 'direct' && isOnline(chatTitle(c)), onclick: () => openChat(c.id),
+  })));
+  userHits.forEach((u) => box.appendChild(item({
+    title: u.name, sub: u.online ? 'onlayn' : lastSeenText(u.name), online: u.online, onclick: () => openDirect(u.name),
+  })));
+  if (hits === null) { head('Xabarlar qidirilmoqda...'); return; }
+  if (hits.length) head('Xabarlar');
+  hits.forEach((h) => {
+    const c = chatOf(h.chatId);
+    if (!c) return;
+    const el = item({
+      title: chatTitle(c), sub: (h.from === me ? 'Siz: ' : c.type === 'direct' ? '' : h.from + ': ') + h.text,
+      time: h.time, onclick: () => openChat(h.chatId, h.id),
+    });
+    el.classList.add('hit');
+    box.appendChild(el);
+  });
+  if (!box.children.length) head('Hech narsa topilmadi');
+}
+function runSearch() {
+  const q = $('searchInput').value.trim();
+  const on = q.length > 0;
+  $('searchResults').hidden = !on;
+  $('chatList').hidden = $('userList').hidden = on;
+  if (on) $('newTalk').hidden = true;
+  else return renderSidebar();
+  if (q.length < 2) return renderSearch(q, []);
+  renderSearch(q, null);
+  const seq = ++searchSeq;
+  socket.emit('search', { q }, (res) => {
+    if (seq !== searchSeq || $('searchInput').value.trim() !== q) return;
+    renderSearch(q, res?.results || []);
+  });
+}
+$('searchInput').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 250); });
+$('searchInput').addEventListener('keydown', (e) => { if (e.key === 'Escape') { $('searchInput').value = ''; runSearch(); } });
+
+// ---------- Profil rasmi ----------
+// Markazdan kvadrat qilib qirqib, 192px kichik rasmga aylantiradi
+async function avatarFrom(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const i = new Image();
+      i.onload = () => resolve(i);
+      i.onerror = () => reject(new Error('decode'));
+      i.src = url;
+    });
+    const side = Math.min(img.naturalWidth, img.naturalHeight);
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 192;
+    canvas.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 192, 192);
+    for (const type of ['image/webp', 'image/jpeg']) {
+      for (const q of [0.85, 0.7, 0.5]) {
+        const data = canvas.toDataURL(type, q);
+        if (data.startsWith(`data:${type};`) && data.length <= 110000) return data;
+      }
+    }
+    throw new Error('too large');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+function setAvatar(image) {
+  socket.emit('set_avatar', { image }, (res) => {
+    if (!res?.ok) return alert(res?.error || "Rasmni saqlab bo'lmadi");
+    notice(image ? '✅ Profil rasmi yangilandi' : 'Profil rasmi olib tashlandi');
+  });
+}
+function renderMyAva() {
+  if (!me) return;
+  $('myAva').replaceChildren(avaEl(me));
+  $('avaDel').hidden = !users.find((u) => u.name === me)?.avatar;
+}
+$('avaPick').onclick = () => $('avaFile').click();
+$('avaDel').onclick = () => { if (confirm('Profil rasmi olib tashlansinmi?')) setAvatar(null); };
+$('avaFile').onchange = async () => {
+  const f = $('avaFile').files[0];
+  $('avaFile').value = '';
+  if (!f) return;
+  try { setAvatar(await avatarFrom(f)); } catch { alert("Bu rasmni ochib bo'lmadi. Boshqasini tanlang."); }
+};
+
+// ---------- Videolar (18+) ----------
+let videoUrl = null;
+function setVideo(url) {
+  videoUrl = url || null;
+  $('videoBtn').hidden = !videoUrl;
+}
+$('videoBtn').onclick = () => {
+  if (!videoUrl) return;
+  if (!localStorage.getItem('adult18')) {
+    if (!confirm("Bu bo'limda kattalar uchun (18+) videolar bor.\nSiz 18 yoshdan oshganmisiz?")) return;
+    localStorage.setItem('adult18', '1');
+  }
+  // Bunday saytlar boshqa sayt ichida ochilishni taqiqlaydi, shuning uchun alohida oynada ochiladi
+  const w = window.open(videoUrl, '_blank');
+  if (w) w.opener = null; // ochilgan sayt bu sahifaga tegolmasin
+  else if (!window.AndroidApp) location.href = videoUrl;
+};
+
 // ---------- Guruh ----------
 $('newGroupBtn').onclick = () => {
   const name = prompt('Guruh nomi:');
@@ -1124,6 +1419,7 @@ $('input').onkeydown = (e) => {
   }
 };
 $('input').addEventListener('input', autoGrow);
+$('input').addEventListener('input', notifyTyping);
 
 // Emoji paneli
 EMOJIS.forEach((e) => {
@@ -2261,22 +2557,74 @@ const BACKGROUNDS = {
   oqshom: 'linear-gradient(200deg,#233a5e,#4b3468 55%,#1b1426)',
   bog: 'linear-gradient(150deg,#2f6b58,#8fae6b)',
 };
+// Shaxsiy fon (faqat shu brauzerda) — chatga umumiy fon qo'yilmagan bo'lsa ishlatiladi
 let chatBg = { id: 'std', dim: 30, blob: null };
 let bgUrl = null;
+// Chat foni: serverda saqlanadi va chatdagi hammaga ko'rinadi. chatId -> { bgv, bg: {id, dim, image} | null }
+const sharedBg = {};
+const MAX_BG_CHARS = 2900000; // server limiti 3000000 belgi
+const sharedOf = (chatId) => (chatId && sharedBg[chatId]?.bg) || null;
+// Hozir ekrandagi fon: avval chat foni, bo'lmasa shaxsiy fon
+function currentBg() {
+  const sh = sharedOf(currentChat);
+  if (sh) return { id: sh.id, dim: sh.dim, url: sh.image || null, shared: true };
+  return { id: chatBg.id, dim: chatBg.dim, url: bgUrl, shared: false };
+}
 function applyBg() {
   if (bgUrl) { URL.revokeObjectURL(bgUrl); bgUrl = null; }
-  const st = $('messages').style;
   if (chatBg.id === 'img' && chatBg.blob) bgUrl = URL.createObjectURL(chatBg.blob);
-  const image = bgUrl ? `url("${bgUrl}")` : BACKGROUNDS[chatBg.id];
+  paintBg();
+}
+function paintBg() {
+  const st = $('messages').style;
+  const v = currentBg();
+  const image = v.id === 'img' && v.url ? `url("${v.url}")` : BACKGROUNDS[v.id];
   if (image) {
     st.setProperty('--chat-bg', image);
-    st.setProperty('--veil', `color-mix(in srgb,var(--bg) ${chatBg.dim}%,transparent)`);
+    st.setProperty('--veil', `color-mix(in srgb,var(--bg) ${v.dim}%,transparent)`);
   } else {
     st.removeProperty('--chat-bg');
     st.removeProperty('--veil');
   }
 }
+// Chat ochilganda uning foni olinadi (o'zgarmagan bo'lsa — brauzerdagi nusxadan)
+async function loadChatBg(c) {
+  const bgv = c.bgv || 0;
+  if (sharedBg[c.id]?.bgv === bgv) return paintBg();
+  if (!bgv) { sharedBg[c.id] = { bgv: 0, bg: null }; return paintBg(); }
+  const saved = await kvGet('bg:' + c.id).catch(() => null);
+  if (saved?.bgv === bgv) sharedBg[c.id] = saved;
+  else {
+    const res = await emitAsync('get_chat_bg', { chatId: c.id });
+    if (!res?.ok) return;
+    sharedBg[c.id] = { bgv: res.bgv, bg: res.bg };
+    kvSet('bg:' + c.id, sharedBg[c.id]).catch(() => {});
+  }
+  if (c.id === currentChat) { paintBg(); if ($('setupBox').style.display === 'flex') renderSetup(); }
+}
+socket.on('chat_bg', ({ chatId, bg, bgv, by }) => {
+  sharedBg[chatId] = { bgv, bg };
+  const c = chatOf(chatId);
+  if (c) c.bgv = bgv;
+  kvSet('bg:' + chatId, sharedBg[chatId]).catch(() => {});
+  if (chatId === currentChat) {
+    paintBg();
+    if ($('setupBox').style.display === 'flex') renderSetup();
+    if (by !== me) notice(bg ? `🖼 ${by} chat fonini o'zgartirdi` : `${by} chat fonini olib tashladi`);
+  }
+});
+// O'zgarish: chat ochiq bo'lsa — chat foniga (ikkala tomonga), aks holda shaxsiy fonga
 async function saveBg(change) {
+  if (currentChat) {
+    const cur = currentBg();
+    const next = { id: cur.id, dim: cur.dim, image: cur.id === 'img' ? cur.url : undefined, ...change };
+    if (next.id !== 'img') delete next.image;
+    if (next.id === 'img' && !next.image) return;
+    const res = await emitAsync('set_chat_bg', { chatId: currentChat, bg: next });
+    if (!res?.ok) alert(res?.error || "Fonni saqlab bo'lmadi");
+    return;
+  }
+  if (change.image) { change = { ...change, blob: await (await fetch(change.image)).blob() }; delete change.image; }
   chatBg = { ...chatBg, ...change };
   applyBg();
   renderSetup();
@@ -2288,6 +2636,10 @@ function renderSetup() {
     b.classList.toggle('on', b.dataset.v === theme);
     b.onclick = () => { localStorage.setItem('theme', b.dataset.v); applyTheme(); renderSetup(); };
   }
+  const v = currentBg();
+  const c = chatOf(currentChat);
+  $('bgLbl').textContent = c ? `Yozishma foni: ${chatTitle(c)}` : 'Yozishma foni (standart, faqat sizda)';
+  $('bgHint').textContent = c ? "Bu chat foni suhbatdoshingizga ham ko'rinadi." : "Chat ochiq bo'lganda tanlangan fon o'sha chatdagi hammaga ko'rinadi.";
   const list = $('bgList');
   list.innerHTML = '';
   const names = { std: 'Oddiy fon', tong: 'Tong', oqshom: 'Oqshom', bog: "Bog'" };
@@ -2296,7 +2648,7 @@ function renderSetup() {
     b.style.backgroundImage = css || 'linear-gradient(160deg,var(--glow1),var(--panel2),var(--glow2))';
     b.setAttribute('aria-label', names[id]);
     b.title = names[id];
-    b.classList.toggle('on', chatBg.id === id);
+    b.classList.toggle('on', v.id === id);
     b.onclick = () => saveBg({ id });
     list.appendChild(b);
   }
@@ -2305,23 +2657,36 @@ function renderSetup() {
   own.setAttribute('aria-label', 'Galereyadan rasm');
   own.title = 'Galereyadan rasm';
   own.style.backgroundColor = 'var(--panel2)';
-  if (bgUrl) own.style.backgroundImage = `url("${bgUrl}")`;
-  own.classList.toggle('on', chatBg.id === 'img');
+  if (v.id === 'img' && v.url) own.style.backgroundImage = `url("${v.url}")`;
+  own.classList.toggle('on', v.id === 'img');
   own.onclick = () => $('bgFile').click();
   list.appendChild(own);
-  $('bgDim').value = chatBg.dim;
-  $('bgDim').hidden = $('bgDimLbl').hidden = chatBg.id === 'std';
+  $('bgDim').value = v.dim;
+  $('bgDim').hidden = $('bgDimLbl').hidden = v.id === 'std';
 }
-$('bgDim').oninput = () => { chatBg.dim = +$('bgDim').value; applyBg(); };
+$('bgDim').oninput = () => {
+  const sh = sharedOf(currentChat);
+  if (currentChat && sh) sh.dim = +$('bgDim').value; // ko'rib turish uchun; saqlash — qo'yib yuborganda
+  else chatBg.dim = +$('bgDim').value;
+  paintBg();
+};
 $('bgDim').onchange = () => saveBg({ dim: +$('bgDim').value });
 $('bgFile').onchange = async () => {
   const f = $('bgFile').files[0];
   $('bgFile').value = '';
   if (!f) return;
-  try { await saveBg({ id: 'img', blob: await (await fetch(await resizeImage(f, 1920))).blob() }); }
-  catch { alert("Bu rasmni ochib bo'lmadi. Boshqasini tanlang."); }
+  try {
+    showBusy('Fon tayyorlanmoqda...');
+    let image = null;
+    for (const side of [1600, 1280, 960]) {
+      image = await resizeImage(f, side);
+      if (image.length <= MAX_BG_CHARS) break;
+    }
+    hideBusy();
+    await saveBg({ id: 'img', image });
+  } catch { hideBusy(); alert("Bu rasmni ochib bo'lmadi. Boshqasini tanlang."); }
 };
-const openSetup = () => { renderSetup(); $('setupBox').style.display = 'flex'; };
+const openSetup = () => { renderSetup(); renderMyAva(); $('setupBox').style.display = 'flex'; };
 $('setupBtn').onclick = $('bgBtn').onclick = openSetup;
 $('setupClose').onclick = () => { $('setupBox').style.display = 'none'; };
 $('setupBox').onclick = (e) => { if (e.target === $('setupBox')) $('setupBox').style.display = 'none'; };
@@ -2329,6 +2694,7 @@ kvGet('chatBg').then((v) => { if (v) { chatBg = v; applyBg(); } }).catch(() => {
 
 // ---------- Server hodisalari ----------
 socket.on('message', ({ chatId, msg }) => {
+  if (typingNow[chatId]) delete typingNow[chatId][msg.from]; // yozib bo'ldi
   (messages[chatId] = messages[chatId] || []).push(msg);
   const c = chatOf(chatId);
   if (c) {
@@ -2362,11 +2728,37 @@ socket.on('message_edited', ({ chatId, id, text }) => {
   });
   if (chatId === currentChat) renderMessages();
 });
+socket.on('message_deleted', ({ chatId, id, forAll }) => {
+  const list = messages[chatId];
+  if (list) {
+    messages[chatId] = list.filter((m) => m.id !== id);
+    if (forAll) list.forEach((m) => { if (m.reply && m.reply.id === id) m.reply.preview = "🗑 O'chirilgan xabar"; });
+  }
+  if (mode?.msg.id === id) endMode(true);
+  const c = chatOf(chatId);
+  if (c && messages[chatId]) {
+    const last = messages[chatId][messages[chatId].length - 1];
+    c.last = last ? { from: last.from, preview: previewOf(last), time: last.time } : null;
+  }
+  if (chatId === currentChat) {
+    const box = $('messages');
+    const top = box.scrollTop;
+    renderMessages();
+    box.scrollTop = top;
+  }
+  renderSidebar();
+});
+socket.on('message_reacted', ({ chatId, id, reactions }) => {
+  const m = (messages[chatId] || []).find((x) => x.id === id);
+  if (!m) return;
+  m.reactions = reactions;
+  if (chatId === currentChat) rerenderMsg(m);
+});
 socket.on('chat_added', (c) => {
   if (!chatOf(c.id)) chats.push(c);
   renderSidebar();
 });
-socket.on('users', (u) => { users = u; renderSidebar(); });
+socket.on('users', (u) => { users = u; renderSidebar(); renderMyAva(); });
 
 // Server qayta ishga tushsa yoki internet uzilsa, ulanish tiklanganda ismni qayta ro'yxatdan o'tkazamiz
 socket.on('connect', () => {
@@ -2375,6 +2767,7 @@ socket.on('connect', () => {
   socket.emit('register', credentials(me), (res) => {
     if (!res.ok) return alert(res.error);
     setFileKey(res);
+    setVideo(res.videoUrl);
     users = res.users;
     chats = res.chats;
     renderSidebar();

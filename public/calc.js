@@ -64,7 +64,7 @@
 @media (prefers-color-scheme:dark){#calc{--cb:#131817;--ck:#222a28;--ct:#eef3f1;--cm:#93a39e;--ca:#2f9d86;--co:#21443c}}
 #calc .in{width:100%;max-width:430px;display:flex;flex-direction:column;padding:calc(16px + env(safe-area-inset-top)) 16px calc(20px + env(safe-area-inset-bottom));gap:16px}
 #calc .scr{flex:1;min-height:110px;display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-end;gap:6px;padding:0 8px;overflow:hidden}
-#calc .ex{font-size:clamp(30px,11vw,50px);line-height:1.15;font-weight:400;text-align:right;overflow-wrap:anywhere;max-height:3.5em;overflow-y:auto;scrollbar-width:none}
+#calc .ex{font-size:clamp(30px,11vw,50px);transition:font-size .1s;line-height:1.15;font-weight:400;text-align:right;overflow-wrap:anywhere;max-height:3.5em;overflow-y:auto;scrollbar-width:none}
 #calc .re{font-size:25px;color:var(--cm);min-height:1.3em}
 #calc .keys{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
 #calc button{font:inherit;font-size:27px;font-weight:400;height:clamp(54px,10.4vh,78px);border:0;border-radius:20px;background:var(--ck);color:var(--ct);padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent;transition:transform .08s}
@@ -72,18 +72,22 @@
 #calc button:focus-visible{outline:2px solid var(--ca);outline-offset:2px}
 #calc .op{background:var(--co)}
 #calc .eq{background:var(--ca);color:#fff}
-#calc .w{grid-column:span 2}`;
+#calc .ex.m{font-size:clamp(26px,8.5vw,40px)}
+#calc .ex.s{font-size:clamp(22px,6.5vw,30px)}
+#calc .w{grid-column:span 2}
+#calc button.down{transform:scale(.95);filter:brightness(.92)}`;
 
   let box, expr = '', done = false;
+  let exEl, reEl; // ekran elementlari bir marta topiladi
   const show = (ex, re) => {
-    box.querySelector('.ex').textContent = ex;
-    box.querySelector('.re').textContent = re;
+    exEl.textContent = ex;
+    exEl.className = 'ex' + (ex.length > 18 ? ' s' : ex.length > 11 ? ' m' : ''); // uzun misolda shrift kichrayadi
+    reEl.textContent = re;
   };
   function paint() {
     const v = /[-+*/%]/.test(expr.slice(1)) ? calculate(expr) : null;
     show(pretty(expr) || '0', v !== null && Number.isFinite(v) ? '= ' + grouped(clean(v)) : '');
-    const el = box.querySelector('.ex');
-    el.scrollTop = el.scrollHeight;
+    exEl.scrollTop = exEl.scrollHeight;
   }
   function press(k) {
     if (k === 'C') expr = '';
@@ -134,14 +138,30 @@
       box = document.createElement('div');
       box.id = 'calc';
       box.innerHTML = '<div class="in"><div class="scr"><div class="ex" aria-live="polite">0</div><div class="re"></div></div><div class="keys"></div></div>';
+      exEl = box.querySelector('.ex');
+      reEl = box.querySelector('.re');
+      const keys = box.querySelector('.keys');
       const names = { C: 'Tozalash', '<': "O'chirish", '/': "Bo'lish", '*': "Ko'paytirish", '-': 'Ayirish', '+': "Qo'shish", '=': 'Hisoblash', '%': 'Foiz' };
       for (const k of 'C<%/789*456-123+0.=') {
         const b = document.createElement('button');
         b.textContent = { '<': '⌫' }[k] || pretty(k);
         if (names[k]) b.setAttribute('aria-label', names[k]);
         b.className = (k === '=' ? 'eq' : /[0-9.]/.test(k) ? '' : 'op') + (k === '0' ? ' w' : '');
-        b.onclick = () => { b.blur(); press(k); };
-        box.querySelector('.keys').appendChild(b);
+        // Barmoq tekkan zahoti ishlaydi (qo'yib yuborishni kutmaydi); klaviatura bilan bosilsa — click orqali
+        let hold = null;
+        const up = () => { b.classList.remove('down'); clearTimeout(hold); };
+        b.onpointerdown = (e) => {
+          if (e.button) return;
+          e.preventDefault();
+          b.classList.add('down');
+          navigator.vibrate?.(8);
+          press(k);
+          if (k === '<') hold = setTimeout(() => { navigator.vibrate?.(20); press('C'); }, 500); // bosib tursa — hammasi tozalanadi
+        };
+        b.onpointerup = b.onpointercancel = b.onpointerleave = up;
+        b.onclick = (e) => { if (e.detail === 0) press(k); };
+        b.oncontextmenu = (e) => e.preventDefault();
+        keys.appendChild(b);
       }
       document.body.appendChild(box);
       document.addEventListener('keydown', onKey);
