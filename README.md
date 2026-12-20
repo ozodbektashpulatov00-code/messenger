@@ -26,16 +26,19 @@ Bu bepul tunnel manzili har safar o'zgaradi. Doimiy manzil uchun xosting (Render
 - Matn (ko'p qatorli: Shift+Enter), javob (reply), tahrirlash, o'qildi belgisi (✓ / ✓✓)
 - Emoji; stikerlar: rasm, animatsiyali `.tgs`, video `.webm`; tayyor to'plamlar; o'z guruhlarim; stikerni bosganda to'plam ochiladi
 - Ovozli xabar, dumaloq video xabar, galereyadan rasm va video (video 480px gacha kichraytiriladi, 60 soniya)
-- Ovozli va video qo'ng'iroq (faqat shaxsiy chatda)
+- Ovozli va video qo'ng'iroq (faqat shaxsiy chatda). 45 soniyada javob bo'lmasa tugaydi; gaplashayotganda internet uzilsa, 15 soniya kutadi va ulanish qaytsa davom etadi; kamera ochilmasa ovozli davom etadi; telefon ovozni o'zi yoqmasa "🔊 Ovozni yoqish" tugmasi chiqadi; 40 soniyada ulanmasa sababi aytiladi
+- Qo'ng'iroq tarixi chatda: "📞 Chiquvchi qo'ng'iroq · 2:31", "O'tkazib yuborilgan qo'ng'iroq" (yozuvni faqat server yaratadi, `kind: 'call'`); yozuvni bosib qayta qo'ng'iroq qilish mumkin
 - Dumaloq video yozishda ⚡ tugmasi: ekran oppoq bo'lib, qorong'ida yuzni yoritadi (`setVnLight`; APK'da `AndroidApp.light` yorqinlikni ham oshiradi)
-- Kalkulyatordan chatga o'tishda yurakcha ichida O va Z animatsiyasi (`playIntro`, ekranga tegilsa o'tib ketadi)
+- Kalkulyatordan chatga o'tishda yurakcha ichida O va Z animatsiyasi (`playIntro`, ekranga tegilsa o'tib ketadi). Animatsiya sahifa ekranga chiqqan paytda boshlanadi (APK sahifani orqada yuklasa ham o'tib ketmaydi); telefonda "animatsiyalarni o'chirish" yoqilgan bo'lsa, yurak va harflar harakatsiz, sekin paydo bo'ladi
 - "Yozmoqda..." belgisi (chat sarlavhasida va ro'yxatda)
 - Xabarni o'chirish: hamma uchun (faqat o'z xabari) yoki faqat o'zim uchun
 - Reaksiyalar: 👍 ❤️ 😂 😮 😢 🔥 👏 🙏 (har kim bittadan, qayta bossa olib tashlanadi)
 - Qidiruv: chat va odam nomi bo'yicha, hamda barcha chatlardagi matnli xabarlar ichidan; natijani bossa o'sha xabarga o'tadi
 - Xabarni boshqa chatga uzatish (forward), "Uzatildi: <ism>" belgisi bilan
 - Chat foni: chat ochiq turganda tanlangan fon (rang yoki rasm) chatdagi hammaga ko'rinadi va serverda (`data.json`) saqlanadi; chat ochilmaganda tanlangan fon faqat shu brauzerda, umumiy fon qo'yilmagan chatlar uchun
-- Profil rasmi (Sozlamalar → Profil rasmi; 192px kvadrat, `data.json`da saqlanadi) va oxirgi faollik vaqti
+- Profil rasmi: chap tepadagi ismingizni bosing (yoki Sozlamalar → Profil rasmi); 320px kvadrat, `data.json`da saqlanadi. Rasm `/lib/_ava/<ism>?v=` manzilida beriladi, ro'yxatga faqat manzil yoziladi
+- Guruh rasmi: guruh sarlavhasini bosing → "📷 Guruh rasmi" (`set_chat_avatar`, `/lib/_gava/<id>?v=`). Server qayta ishga tushib rasmni unutsa, a'zolarning telefonidagi nusxadan qaytariladi
+- Chat sarlavhasini bosganda profil oynasi: katta rasm, holati, qo'ng'iroq tugmalari; guruhda a'zolar ro'yxati
 
 ## Xabarlar yo'qolmasligi
 - Yuborilgan xabar avval telefonda navbatda turadi (🕓, IndexedDB `messenger-cache`), server qabul qilgach ketadi. Uzilishda o'zi qayta yuboriladi, `cid` takrorlanishning oldini oladi.
@@ -62,9 +65,11 @@ Stiker paneli: yuqorida rasmli bo'limlar (⭐ sevimlilar, 👤 mening stikerlari
 ## Socket hodisalari
 Klient → server: `register`, `open_direct`, `create_group`, `history`, `send_message`, `edit_message`, `mark_read`, `get_library`, `set_start`, `set_file`, `set_finish`, `set_delete`, `has_pack`, `save_pack`, `get_pack`, `call_invite`, `call_accept`, `call_reject`, `call_end`, `call_signal`.
 
-Klient → server (yangi): `typing`, `delete_message`, `react`, `search`, `set_avatar`, `set_chat_bg`, `get_chat_bg`.
+Klient → server (yangi): `typing`, `delete_message`, `react`, `search`, `set_avatar`, `set_chat_bg`, `get_chat_bg`, `set_chat_avatar`, `call_resume`.
 
-Server → klient: `users`, `chat_added`, `message`, `message_edited`, `message_deleted`, `message_reacted`, `typing`, `chat_bg`, `messages_read`, `library_changed`, `call_incoming`, `call_accepted`, `call_rejected`, `call_ended`, `call_signal`.
+Server → klient: `users`, `chat_added`, `message`, `message_edited`, `message_deleted`, `message_reacted`, `typing`, `chat_bg`, `messages_read`, `library_changed`, `call_incoming`, `call_accepted`, `call_rejected`, `call_ended` (`reason`: `timeout`, `lost`), `call_signal`, `call_peer_lost`, `call_peer_back`, `chat_avatar`.
+
+`register` javobida `appVersion` keladi: u o'zgarsa, telefon saqlangan ilova nusxasini yangilaydi (`checkVersion`).
 
 `send_message` turlari (`kind`): `text`, `sticker` (`image` — data URL yoki `/lib/...`, `packRef`), `voice` (`audio`), `vnote` (`video`), `photo` (`image`), `video` (`video`), `pack` (`pack`), ixtiyoriy `replyTo`.
 

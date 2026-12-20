@@ -55,6 +55,8 @@ input:not([type=range]):focus{border-color:var(--accent)}
 #app{display:flex;height:100vh;height:var(--vh,100dvh)}
 #sidebar{width:330px;flex:none;background:var(--panel);display:flex;flex-direction:column;border-right:1px solid var(--line)}
 #sidebar header{padding:calc(14px + env(safe-area-inset-top)) 12px 10px 18px;display:flex;align-items:center;gap:4px}
+#meBtn{flex:1;min-width:0;display:flex;align-items:center;gap:10px;background:none;color:inherit;padding:0;text-align:left}
+#meAva .ava{width:36px;height:36px;border-radius:13px;font-size:15px}
 #meName{flex:1;min-width:0;font-weight:700;font-size:21px;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #sidebar .section{padding:16px 18px 6px;color:var(--muted);font-size:13px;font-weight:600}
 #lists{overflow-y:auto;flex:1;padding:0 8px calc(12px + env(safe-area-inset-bottom));scrollbar-width:thin}
@@ -233,6 +235,7 @@ input:not([type=range]):focus{border-color:var(--accent)}
 .call-foot .round.off{background:#f3eff7;color:#17141d}
 .call-foot .round.red{background:var(--red)}
 #callBox.audio #camBtn,#callBox.audio #flipBtn{display:none}
+#soundBtn{position:absolute;left:50%;bottom:calc(130px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:4;border-radius:22px;padding:11px 20px;font-weight:600}
 @media (min-width:701px) and (orientation:landscape){#remoteVideo{object-fit:contain}}
 /* Aloqa holati */
 #netBar{position:fixed;left:50%;top:calc(70px + env(safe-area-inset-top));transform:translateX(-50%);z-index:45;width:max-content;max-width:94vw;display:flex;align-items:center;gap:9px;padding:9px 16px;border-radius:14px;background:#3b2c14;color:#ffe2b0;font-size:14px;box-shadow:0 6px 20px rgba(10,5,16,.35);pointer-events:none}
@@ -255,7 +258,10 @@ input:not([type=range]):focus{border-color:var(--accent)}
 @keyframes introFly{0%{opacity:0;transform:translate(0,0) scale(.3)}25%{opacity:1}100%{opacity:0;transform:translate(var(--x),var(--y)) scale(1)}}
 @keyframes introGrow{to{transform:scale(1.7)}}
 @keyframes introOut{to{opacity:0}}
-@media (prefers-reduced-motion:reduce){#intro,#intro *{animation:none!important}#intro path{stroke-dashoffset:0!important;fill-opacity:1!important}}
+/* Animatsiya sahifa haqiqatan ko'ringanda boshlanadi (ilova orqada yuklanayotganda o'tib ketmasin) */
+#intro.wait,#intro.wait *{animation-play-state:paused!important}
+/* Telefonda "animatsiyalarni o'chirish" yoqilgan bo'lsa ham yurak va harflar sekin paydo bo'ladi (harakatsiz) */
+@media (prefers-reduced-motion:reduce){#intro svg,#intro .p{animation:none!important}#intro .h,#intro .l{stroke-dasharray:none!important;stroke-dashoffset:0!important;animation:introFill .9s ease-out .2s forwards!important}#intro .l{animation-delay:.9s!important}#intro .l.z{animation-delay:1.4s!important}}
 
 /* Qo'shimchalar: profil rasmi, reaksiyalar, uzatish, qidiruv, yozmoqda */
 .ava.img{background-size:cover!important;background-position:center!important;color:transparent}
@@ -274,6 +280,12 @@ input:not([type=range]):focus{border-color:var(--accent)}
 .msg.flash{animation:flash 1.6s ease}
 @keyframes flash{0%,40%{outline:3px solid var(--accent);outline-offset:3px}100%{outline:3px solid transparent;outline-offset:3px}}
 #fwdList{display:flex;flex-direction:column;gap:2px;overflow-y:auto}
+#topbar .left{cursor:pointer}
+#profAva .ava{width:min(220px,58vw);height:min(220px,58vw);border-radius:44px;font-size:84px;margin:4px auto}
+#profSub{text-align:center}
+#profMembers{display:flex;flex-direction:column;gap:2px}
+.call-log{font-weight:600}
+.call-log.missed{color:var(--red)}
 .ava-row{display:flex;align-items:center;gap:10px}
 .ava-row .ava{width:64px;height:64px;border-radius:22px;font-size:26px}
 .ava-row button{flex:1}
@@ -313,10 +325,25 @@ function playIntro() {
 <path class="h" pathLength="1" d="${heart}"/>
 <path class="l" pathLength="1" transform="translate(53.7 116.0) scale(0.801)" d="M33 8.7L33 8.7Q26.9 8.7 23.1 6.2Q19.2 3.7 17.4-0.5Q15.7-4.6 15.7-9.4L15.7-9.4Q14.7-10.3 13.9-11.4Q13.1-12.5 12.3-13.8L12.3-13.8Q12.2-12.3 11.8-10.9Q11.3-9.4 10.6-8.4L10.6-8.4Q12.6-6.9 12.6-3.7L12.6-3.7Q12.6-2 11.7 0L11.7 0Q11 1.6 9.3 3.4Q7.6 5.1 5.6 6.3Q3.5 7.4 1.7 7.4L1.7 7.4Q1.4 7.4 1.1 7.4Q0.8 7.3 0.5 7.2L0.5 7.2Q-0.5 6.9-0.8 6.5Q-1.1 6-1.1 5.8L-1.1 5.8Q0.8 6 1.7 4.3Q2.5 2.5 2.5 1L2.5 1Q2.5 0.3 2.4-0.5Q2.3-1.2 2.3-2.1L2.3-2.1Q2.3-2.8 2.4-3.6Q2.5-4.4 2.9-5.4L2.9-5.4Q3.5-7 5-8.2Q6.5-9.3 8.2-9.3L8.2-9.3Q9-9.3 9.7-9L9.7-9Q10.3-9.8 10.8-11.5Q11.2-13.1 11.2-14.8L11.2-14.8Q11.2-15.3 11.2-15.8Q11.1-16.2 11-16.6L11-16.6Q9-21.8 9.1-27.8L9.1-27.8Q7.5-25 4.6-25L4.6-25Q3.6-25 2.8-25.6L2.8-25.6Q2-26.3 2-27.5L2-27.5Q2-28.6 2.6-29.3Q3.1-29.9 3.2-28.8L3.2-28.8Q3.3-28 4.3-27.6Q5.2-27.2 6.3-27.3L6.3-27.3Q6.9-27.4 7.8-27.8Q8.6-28.1 9.1-28.9L9.1-28.9Q9.5-36 12.7-43.5Q15.8-51 22-57.2L22-57.2Q25.4-60.6 29.4-63.1L29.4-63.1Q27.9-63.1 26.5-63.4Q25-63.6 24-64.1L24-64.1Q23.3-63 21.8-62.3Q20.3-61.5 18.3-61.5L18.3-61.5Q17.2-61.5 15.8-61.8L15.8-61.8Q14-62.4 12.0-64.0Q9.9-65.5 8.5-67.5Q7.1-69.5 7.1-71.3L7.1-71.3Q7.1-72.7 7.6-73.2Q8.1-73.6 8.3-73.7L8.3-73.7Q8.3-72.1 9.8-71.4Q11.2-70.7 12.6-70.7L12.6-70.7Q13.2-70.7 14-70.9L14-70.9Q14.8-71.1 15.7-71.3Q16.6-71.5 17.8-71.5L17.8-71.5Q18.3-71.5 18.8-71.5Q19.3-71.4 19.9-71.3L19.9-71.3Q21.7-70.9 23.1-69.5Q24.5-68 24.5-66.2L24.5-66.2Q24.5-65.5 24.4-65.1L24.4-65.1Q26-64.4 28.5-64.4L28.5-64.4Q29.6-64.4 30.7-64.5Q31.7-64.7 32.7-65.1L32.7-65.1Q37.8-67.8 43.5-69.3Q49.1-70.8 54.8-70.8L54.8-70.8Q60.7-70.8 66.3-69.1Q71.9-67.4 76.6-63.8L76.6-63.8Q80.7-60.8 82.8-55.9Q84.9-51 84.9-44.9L84.9-44.9Q84.9-40 83.5-34.5Q82-28.9 78.9-23L78.9-23Q75.6-16.7 70.5-11Q65.5-5.3 59.4-0.9Q53.2 3.6 46.5 6.2Q39.7 8.7 33 8.7ZM34.3 6.6L34.3 6.6Q39.3 6.6 44.9 4.1Q50.4 1.6 55.9-2.7Q61.4-6.9 66.3-12.4Q71.1-17.8 74.5-23.8L74.5-23.8Q78.2-30.1 79.9-36Q81.6-41.9 81.6-46.9L81.6-46.9Q81.6-57.3 75.4-62.4L75.4-62.4Q71.7-65.5 67.2-66.9Q62.6-68.3 57.6-68.3L57.6-68.3Q51.9-68.3 46-66.6Q40.1-64.9 34.8-61.9Q29.4-58.8 25.2-54.6L25.2-54.6Q23.5-52.9 22.1-51.2L22.1-51.2Q21.8-50.2 21.8-49.2L21.8-49.2Q21.8-48.5 22.0-47.9Q22.1-47.3 22.2-46.8L22.2-46.8Q22.7-45.5 23.7-44.6Q24.6-43.7 25.5-44.1L25.5-44.1Q25.7-44.2 25.9-44.2L25.9-44.2Q26.2-44.2 26.2-43.8L26.2-43.8Q26.2-43.3 25.6-42.7L25.6-42.7Q24.5-41.6 23.3-41.6L23.3-41.6Q22-41.6 21-42.8Q20-43.9 19.8-45.6L19.8-45.6L19.8-46.3Q19.8-46.8 19.9-47.4Q19.9-48 20-48.5L20-48.5Q16.2-43 14.4-37.1Q12.5-31.3 12.5-25.9L12.5-25.9Q12.5-18.2 16-12.9L16-12.9Q16.3-15.5 17.1-18.1Q17.9-20.6 19-23L19-23Q22-29.2 27.4-35.8Q32.7-42.4 39.7-47.6L39.7-47.6Q39.4-47.5 39.1-47.5Q38.8-47.5 38.5-47.5L38.5-47.5Q37.2-47.5 36.1-48.1Q35.1-48.6 34.7-49.7L34.7-49.7Q34.6-49.9 34.6-50.3L34.6-50.3Q34.6-51.4 35.5-52.2Q36.3-52.9 36.7-52.9L36.7-52.9Q37.2-52.9 36.8-52.1L36.8-52.1Q36.4-51.4 37-50.6Q37.6-49.7 38.6-49.2L38.6-49.2Q39.4-48.8 40.5-48.8L40.5-48.8Q40.7-48.8 41-48.8Q41.3-48.8 41.5-48.9L41.5-48.9Q47-52.7 53.2-55.0Q59.3-57.2 65.7-57.2L65.7-57.2Q67.8-57.2 70.0-57.0Q72.1-56.7 74.2-56.1L74.2-56.1L74-55Q73.2-55.2 72.4-55.2Q71.6-55.2 70.8-55.2L70.8-55.2Q65.6-55.2 60.2-53Q54.7-50.8 49.5-47L49.5-47Q48.4-45.8 47.5-44Q46.6-42.2 46.5-40.8L46.5-40.8Q46.8-40.9 47.4-40.9L47.4-40.9Q49.5-40.9 50.7-38.9L50.7-38.9Q51.4-37.7 51.6-36.8Q51.7-35.8 51.7-35L51.7-35Q51.8-34 52.6-32.8Q53.4-31.5 54.7-31.9L54.7-31.9L54.7-31.8Q54.7-31.2 53.8-30.8L53.8-30.8Q53.2-30.5 52.4-30.5L52.4-30.5Q50.7-30.5 48.6-31.7Q46.5-32.9 45.5-34.3L45.5-34.3Q44.4-35.9 44.4-37.5L44.4-37.5Q44.4-38.4 44.8-39.2Q45.2-39.9 45.6-40.3L45.6-40.3L45.7-40.4Q45.6-41.7 46.1-43Q46.6-44.3 47.2-45.3L47.2-45.3Q40.8-40.2 35.3-33.6Q29.8-27 26.2-20.3Q22.6-13.5 21.7-7.7L21.7-7.7Q24.9-6 29.1-6L29.1-6Q30.9-6 32.9-6.4Q34.8-6.7 37-7.4L37-7.4Q38.3-8.2 38.9-9.3Q39.4-10.3 39.4-11.3L39.4-11.3Q39.4-13.8 37.2-13.8L37.2-13.8L37.1-13.8Q36.7-13.8 36.6-14.1Q36.5-14.4 36.9-14.7L36.9-14.7Q37.4-15 38.2-15L38.2-15Q38.8-15 39.1-14.9L39.1-14.9Q40-14.6 40.5-13.6L40.5-13.6L40.5-14.2Q40.5-15.6 42.0-17.9Q43.4-20.3 45.3-21.6L45.3-21.6Q46.4-22.4 47.7-22.4L47.7-22.4Q49-22.4 50-21.4L50-21.4Q50.2-21.2 50.2-21L50.2-21Q50.2-20.9 49-20.7L49-20.7Q48-20.6 47.3-19.3Q46.5-18 46.5-16.6L46.5-16.6Q46.5-14.1 46-11.6Q45.5-9.1 44.3-7.8L44.3-7.8Q43.3-6.6 42-6.1Q40.7-5.5 39.5-5.5L39.5-5.5Q38.1-5.5 37-6.3L37-6.3Q32.3-4.7 28.1-4.7L28.1-4.7Q24.4-4.7 21.5-5.9L21.5-5.9Q21.1-0.3 24.1 3.2Q27 6.7 34.3 6.6Z"/>
 <path class="l z" pathLength="1" transform="translate(117.5 99.5) scale(0.688)" d="M38.8 34.2L38.7 34.2Q37.9 34.2 37.9 33.4L37.9 33.4Q37.9 33 38.3 32.6L38.3 32.6Q38.7 32.2 38.7 31.6L38.7 31.6Q38.7 30.8 38.3 29.9Q37.8 29 37.1 28.3L37.1 28.3Q34.9 28.3 33.7 26.9Q32.5 25.5 32.5 23.7L32.5 23.7Q32.5 22.8 32.8 22.1L32.8 22.1Q31 20.3 31 16.8L31 16.8Q31 13.8 32.4 10.1Q33.8 6.4 36.5 3.2L36.5 3.2L37 2.6Q33.6 0.9 30.5-0.7Q27.3-2.3 24.4-3.7L24.4-3.7L24.3-3.6Q24.2-3.6 24.1-3.5L24.1-3.5L24-3.5L23.7-3.3Q20.9-1.5 20 0.9L20 0.9Q21.2 1.2 22 2.3Q22.8 3.3 22.8 4.7L22.8 4.7Q22.8 5.9 22.1 6.9L22.1 6.9Q21.1 8.4 20.8 9.8Q20.4 11.1 20.4 12.2L20.4 12.2Q20.4 13.5 20.7 14.5Q21 15.4 21.3 15.9L21.3 15.9Q19.8 15.6 18.6 14.4Q17.3 13.1 16.5 11.7Q15.7 10.2 15.4 9.4L15.4 9.4Q14.8 7.6 14.8 6L14.8 6Q14.8 4 15.8 2.6Q16.7 1.1 18.6 0.8L18.6 0.8L19 0.8Q19.3 0 19.8-0.7Q20.2-1.3 20.7-1.9L20.7-1.9Q17.6-0.6 14.6 0.3Q11.6 1.1 9 1.1L9 1.1Q5.6 1.1 3.7-0.3Q1.8-1.6 1.8-3.7L1.8-3.7Q1.8-5.6 3.4-7.6L3.4-7.6Q4.4-8.9 6.4-9.5Q8.3-10 10.6-10L10.6-10Q12.6-10 14.9-9.7Q17.1-9.3 19.1-8.5L19.1-8.5Q20.2-8.1 21.2-7.8Q22.2-7.4 23.2-6.9L23.2-6.9Q26.5-9.5 29.5-12.5Q32.5-15.4 34.8-17.8L34.8-17.8Q33.5-17.3 31.9-17.1Q30.2-16.8 28.6-16.9L28.6-16.9Q27.4-15.2 24.9-15.2L24.9-15.2Q23.6-15.2 21.9-15.8L21.9-15.8Q20.2-16.5 18.1-18.2Q16-19.9 14.6-22.0Q13.1-24 13.1-25.7L13.1-25.7Q13.1-26.7 13.4-27Q13.7-27.3 13.9-27.3L13.9-27.3Q14.3-26.6 15.1-25.7Q15.8-24.8 16.5-24.5L16.5-24.5Q16.9-24.3 17.3-24.3Q17.6-24.2 18-24.2L18-24.2Q18.8-24.2 19.6-24.4Q20.4-24.6 21.5-24.6L21.5-24.6Q22.1-24.6 22.8-24.5Q23.5-24.4 24.3-24.1L24.3-24.1Q26.2-23.5 27.7-21.8Q29.2-20 29-18L29-18Q31.2-17.9 33.6-18.7Q35.9-19.4 37.1-20.1L37.1-20.1Q39.1-22.1 41.3-24.4Q43.4-26.6 45.6-28.8L45.6-28.8Q44.2-27.9 42.2-27.9L42.2-27.9Q41.6-27.9 41.1-28Q40.5-28.1 40-28.4L40-28.4Q39.3-28.8 39-29.6Q38.7-30.3 38.7-31L38.7-31Q38.7-32.3 39.4-33.2L39.4-33.2Q39.7-33.5 39.9-33.5L39.9-33.5Q40.2-33.5 40.2-32.4L40.2-32.4Q40.2-31.5 41.4-30.9Q42.5-30.2 44-30.0Q45.5-29.7 46.3-29.9L46.3-29.9Q46.8-30.2 47-30.2L47-30.2Q53.4-36.7 60.4-43.2Q67.4-49.6 74.6-54.4L74.6-54.4Q69.3-55.5 63.0-56.5Q56.6-57.5 50.9-57.5L50.9-57.5Q48.8-57.5 46.9-57.4Q44.9-57.2 43.2-56.8L43.2-56.8Q39.9-56.1 36.6-54.5Q33.4-52.9 31.4-50.9Q29.3-48.9 29.6-46.9L29.6-46.9L28.2-46.7Q28.1-46.9 28.1-47.2Q28.1-47.5 28.1-47.7L28.1-47.7Q28.1-50.2 29.9-52.9Q31.6-55.6 34.5-57.8Q37.3-60 40.6-60.8L40.6-60.8Q43.3-61.4 46.7-61.4L46.7-61.4Q51.4-61.4 56.7-60.5Q62-59.5 67.3-58.2Q72.5-56.9 76.9-55.8L76.9-55.8Q79.1-57.2 81.3-58.3Q83.4-59.4 85.6-60.2L85.6-60.2Q87.6-61 89.7-61.4Q91.7-61.7 93.6-61.7L93.6-61.7Q96.4-61.7 98.3-60.9L98.3-60.9Q101.3-59.5 101.3-57.2L101.3-57.2Q101.3-55.7 99.6-54.3Q97.9-52.9 94.1-52.3L94.1-52.3Q91.9-52 89.6-52L89.6-52Q87-52 84.4-52.4Q81.8-52.7 79.2-53.3L79.2-53.3Q74-49.7 69.0-44.8Q63.9-39.9 59.1-34.6Q54.2-29.2 49.5-24.2Q44.8-19.1 40.4-15L40.4-15Q37.4-12.3 34.1-9.8Q30.7-7.2 27.2-5.2L27.2-5.2Q30.2-3.9 33.1-2.4Q36-0.9 38.8 0.5L38.8 0.5Q41.1-2.1 44.1-4.5L44.1-4.5Q43.4-4.2 42.4-4.2L42.4-4.2Q41.6-4.2 41-4.5L41-4.5Q39.1-5.3 39.1-6.9L39.1-6.9Q39.1-8 39.8-8.7L39.8-8.7Q40-9 40.3-9L40.3-9Q41.1-9 40.9-7.9L40.9-7.9Q40.8-6.8 42.7-6.2Q44.5-5.6 45.7-5.8L45.7-5.8Q50.7-9.7 56.7-12.7Q62.6-15.7 68.6-17.4Q74.6-19.1 79.9-19.1L79.9-19.1Q88.2-19.1 92.1-15.5Q96-11.8 96-6.9L96-6.9Q96-2.9 93.6 1.2Q91.1 5.3 86.4 8.3Q81.6 11.4 74.7 12.5L74.7 12.5Q73.6 12.6 72.4 12.8Q71.2 12.9 70 12.9L70 12.9Q62.4 12.9 54.3 10.0Q46.2 7 38.5 3.3L38.5 3.3L38.1 3.8Q37.4 4.7 36.8 5.6Q36.1 6.5 35.6 7.4L35.6 7.4Q35.7 8.6 36.6 10.3Q37.5 11.9 38.6 11.6L38.6 11.6Q38.8 11.6 38.9 11.6Q38.9 11.5 39 11.5L39 11.5Q39.7 11.5 39.7 12.1L39.7 12.1Q39.7 12.5 39.1 13.1Q38.5 13.6 37.6 13.6L37.6 13.6Q36.3 13.6 35.2 12.1L35.2 12.1Q34.8 11.6 34.7 10.8Q34.6 9.9 34.6 9.2L34.6 9.2Q32.7 13.3 32.7 16.5L32.7 16.5Q32.7 19 33.9 21L33.9 21Q34 21 34.2 21.2L34.2 21.2Q34.7 21.7 35.6 22.2Q36.4 22.6 37.6 22.6L37.6 22.6Q38.2 22.6 39.0 22.5Q39.7 22.4 40.4 22L40.4 22Q41.6 21.5 43 21.5L43 21.5Q45 21.5 46.4 22.6L46.4 22.6Q46.9 23 47.3 23.8Q47.7 24.5 47.7 25.4L47.7 25.4Q47.7 26.1 47.2 27.1L47.2 27.1Q47.1 27.5 46.8 27.5L46.8 27.5Q46.7 27.5 46.6 27.2Q46.5 26.8 46.5 26.4L46.5 26.4Q46.5 25.2 44.9 25.2L44.9 25.2Q44 25.2 42.9 25.9L42.9 25.9Q40.8 27.5 39.3 27.9L39.3 27.9Q40.4 28.7 40.8 29.5L40.8 29.5Q41.3 30.7 41.3 31.4L41.3 31.4Q41.3 32.7 40.5 33.5Q39.6 34.2 38.8 34.2L38.8 34.2ZM90.5-53.8L90.5-53.8Q95-53.8 97-54.9Q99-55.9 99-57.1L99-57.1Q99-58.1 97.8-58.8Q96.6-59.5 94.4-59.5L94.4-59.5Q93.1-59.5 91.6-59.3Q90.1-59 88.4-58.3L88.4-58.3Q85-57 81.6-54.8L81.6-54.8Q84.3-54.3 86.5-54.1Q88.7-53.8 90.5-53.8ZM67.1 8.7L67.1 8.7Q68.8 8.7 70.7 8.6Q72.5 8.5 74.4 8.2L74.4 8.2Q80.4 7.3 84.4 5.0Q88.3 2.6 90.3-0.6Q92.3-3.8 92.3-6.9L92.3-6.9Q92.3-11.1 88.8-14.3Q85.3-17.4 78.2-17.4L78.2-17.4Q72.3-17.4 65.5-14.9Q58.7-12.4 52.5-8.6L52.5-8.6Q50.4-6.2 50.4-3.6L50.4-3.6Q50.6-3.6 50.9-3.6Q51.2-3.5 51.6-3.4L51.6-3.4Q52.7-3 53.0-2.1Q53.2-1.3 53.2-0.7L53.2-0.7L53.2-0.1Q53.2 0.5 53.3 1.1Q53.4 1.6 53.7 1.9L53.7 1.9Q54.3 2.6 55 3.0Q55.7 3.3 56.1 3.5L56.1 3.5Q55.4 3.8 54.4 3.8L54.4 3.8Q53.1 3.8 51.9 3.4Q50.6 3 50.1 2.6L50.1 2.6Q49.1 1.8 48.6 0.9Q48.1 0 48.1-0.8L48.1-0.8Q48.1-2.6 49.6-3.3L49.6-3.3Q49.5-4.5 49.9-5.5Q50.2-6.5 50.7-7.4L50.7-7.4Q44.7-3.5 40.3 1.2L40.3 1.2Q46.5 4.3 53.0 6.5Q59.4 8.7 67.1 8.7ZM8.9-0.4L8.9-0.4Q11.7-0.4 14.8-1.7Q17.9-3 21-5.2L21-5.2Q17.8-6.6 15-7.4Q12.2-8.2 9.9-8.2L9.9-8.2Q8.6-8.2 7.4-7.9Q6.2-7.5 5.3-6.7L5.3-6.7Q3.7-5.3 3.7-3.6L3.7-3.6Q3.7-2.3 5.0-1.4Q6.2-0.4 8.9-0.4Z"/></svg>`;
-  const end = () => box.remove();
+  box.className = 'wait';
+  let started = false;
+  const end = () => { box.remove(); document.removeEventListener('visibilitychange', tryStart); };
+  // Ekranga chiqqan zahoti boshlanadi: Android ilova sahifani orqada yuklasa yoki server sekin javob bersa ham
+  // animatsiya ko'rinmay o'tib ketmaydi
+  function tryStart() {
+    if (started || document.visibilityState === 'hidden') return;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      if (started || !box.isConnected) return;
+      started = true;
+      box.classList.remove('wait');
+      setTimeout(end, 3500);
+    }));
+  }
   box.onclick = end;
   document.body.appendChild(box);
-  setTimeout(end, matchMedia('(prefers-reduced-motion: reduce)').matches ? 1200 : 3500);
+  document.addEventListener('visibilitychange', tryStart);
+  tryStart();
+  setTimeout(() => { if (!started) end(); }, 20000); // hech ko'rinmasa, ekranni to'sib qolmasin
 }
 const unlocked = new URLSearchParams(location.search).has('u');
 if (unlocked) { history.replaceState(null, '', '/'); playIntro(); }
@@ -340,7 +367,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
 <div id="app">
   <aside id="sidebar">
     <header>
-      <span id="meName"></span>
+      <button id="meBtn" title="Profil rasmi va sozlamalar"><span id="meAva"></span><span id="meName"></span></button>
       <button id="lockBtn" class="icon-btn" aria-label="Kalkulyatorga qaytish" title="Kalkulyatorga qaytish"><svg class="ic" aria-hidden="true"><use href="#i-calc"/></svg></button>
       <button id="newGroupBtn" class="icon-btn" aria-label="Yangi guruh" title="Yangi guruh"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></button>
       <button id="videoBtn" class="icon-btn" aria-label="Videolar (18+)" title="Videolar (18+)" hidden>🔞</button>
@@ -496,6 +523,18 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
   </div>
 </div>
 
+<!-- Profil: suhbatdosh yoki guruh (chat sarlavhasini bosganda) -->
+<div id="profBox" class="sheet">
+  <div class="card">
+    <div class="set-head"><h3 id="profTitle"></h3><button id="profClose" class="icon-btn" aria-label="Yopish"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div id="profAva"></div>
+    <p id="profSub" class="hint"></p>
+    <div id="profActions" class="set-actions"></div>
+    <div id="profMembers"></div>
+    <input type="file" id="gavaFile" accept="image/*" hidden>
+  </div>
+</div>
+
 <!-- Tayyorlanish holati -->
 <div id="busy"></div>
 
@@ -527,6 +566,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
   <video id="remoteVideo" autoplay playsinline></video>
   <video id="localVideo" autoplay playsinline muted></video>
   <div id="callAva"></div>
+  <button id="soundBtn" hidden>🔊 Ovozni yoqish</button>
   <div class="call-head"><div id="callName"></div><div id="callStatus"></div></div>
   <div class="call-foot">
     <button id="muteBtn" class="round" aria-label="Mikrofon"><svg class="ic" aria-hidden="true"><use href="#i-mic"/></svg></button>
@@ -594,6 +634,14 @@ $('passInput').value = localStorage.getItem('pass') || '';
 const credentials = (name) => ({ name, password: $('passInput').value });
 
 // Parol qo'yilgan bo'lsa, stiker fayllari ham faqat kirganlarga ochiladi
+// Serverda ilova yangilangan bo'lsa, telefondagi saqlangan nusxa ham darhol yangilanadi
+// (aks holda server uxlab yotgan paytda ochilgan telefon eski ko'rinishda qolib ketardi)
+function checkVersion(v) {
+  if (!v || localStorage.getItem('appVer') === v) return;
+  navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {});
+  Promise.all(['/', '/calc.js?v=2'].map((u) => fetch(u, { cache: 'no-cache' })))
+    .then(() => localStorage.setItem('appVer', v)).catch(() => {});
+}
 const setFileKey = (res) => { if (res.fileKey) document.cookie = `fk=${res.fileKey}; path=/lib; max-age=31536000; samesite=lax`; };
 let wantLogin = false;
 function login() {
@@ -620,6 +668,7 @@ function login() {
     localStorage.setItem('auto', '1');
     setFileKey(res);
     setVideo(res.videoUrl);
+    checkVersion(res.appVersion);
     users = res.users;
     chats = res.chats;
     $('meName').textContent = me;
@@ -664,13 +713,13 @@ function chatTitle(c) {
   return c.type === 'direct' ? c.members.find((m) => m !== me) : c.name;
 }
 // Ismga qarab doimiy rangli belgi
-function avaEl(name, online = false) {
+function avaEl(name, online = false, image) {
   const d = document.createElement('div');
   d.className = 'ava' + (online ? ' on' : '');
   const hue = [...String(name)].reduce((n, ch) => (n * 31 + ch.codePointAt(0)) % 360, 7);
   d.style.background = `linear-gradient(140deg,hsl(${hue} 48% 52%),hsl(${(hue + 38) % 360} 46% 40%))`;
   d.textContent = [...String(name)][0]?.toUpperCase() || '?';
-  const avatar = users.find((u) => u.name === name)?.avatar;
+  const avatar = image === undefined ? users.find((u) => u.name === name)?.avatar : image;
   if (avatar) {
     d.classList.add('img');
     d.style.backgroundImage = `url("${avatar}")`;
@@ -704,7 +753,7 @@ function notifyTyping() {
 }
 const isOnline = (name) => users.some((u) => u.name === name && u.online);
 const hhmm = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-function item({ title, sub, time, unread, active, online, onclick, typing = '', avaName = '' }) {
+function item({ title, sub, time, unread, active, online, onclick, typing = '', avaName = '', img }) {
   const b = document.createElement('button');
   b.className = 'item' + (active ? ' active' : '');
   const span = (cls, text) => { const s = document.createElement('span'); s.className = cls; s.textContent = text; return s; };
@@ -717,7 +766,7 @@ function item({ title, sub, time, unread, active, online, onclick, typing = '', 
   low.className = 'row';
   low.append(span('last' + (typing ? ' typing' : ''), typing || sub), ...(unread ? [span('badge', unread > 99 ? '99+' : unread)] : []));
   body.append(top, low);
-  b.append(avaEl(avaName || title, online), body);
+  b.append(avaEl(avaName || title, online, img), body);
   b.onclick = onclick;
   return b;
 }
@@ -735,8 +784,17 @@ function previewOf(m) {
     case 'photo': return '📷 Rasm';
     case 'video': return '🎬 Video';
     case 'pack': return '🧩 Stiker guruhi';
+    case 'call': return callLabel(m);
     default: return '';
   }
+}
+// Qo'ng'iroq yozuvi: kim qilganiga qarab matn o'zgaradi
+function callLabel(m) {
+  const mine = m.from === me;
+  const icon = m.video ? '📹' : '📞';
+  if (m.status === 'missed') return `${icon} ${mine ? "Javobsiz qo'ng'iroq" : "O'tkazib yuborilgan qo'ng'iroq"}`;
+  if (m.status === 'rejected') return `${icon} ${mine ? "Qo'ng'iroq rad etildi" : "Rad etilgan qo'ng'iroq"}`;
+  return `${icon} ${mine ? 'Chiquvchi' : 'Kiruvchi'} ${m.video ? 'video ' : ''}qo'ng'iroq · ${fmtDur(m.dur)}`;
 }
 function showBusy(text) { $('busy').textContent = text; $('busy').style.display = 'block'; }
 function hideBusy() { $('busy').style.display = 'none'; }
@@ -765,6 +823,7 @@ function renderSidebar() {
       active: c.id === currentChat,
       online: c.type === 'direct' && isOnline(title),
       typing: typingText(c),
+      img: c.type === 'group' ? c.avatar || null : undefined,
       onclick: () => openChat(c.id),
     }));
   });
@@ -805,7 +864,7 @@ function renderTopbar() {
   const direct = c.type === 'direct';
   const on = direct && isOnline(title);
   $('chatTitle').textContent = title;
-  $('chatAva').replaceChildren(avaEl(title));
+  $('chatAva').replaceChildren(avaEl(title, false, direct ? undefined : c.avatar || null));
   const typing = typingText(c);
   $('chatStatus').textContent = typing || (direct ? (on ? 'onlayn' : lastSeenText(title)) : c.members.length ? `${c.members.length} a'zo` : 'hamma uchun');
   $('chatStatus').className = typing ? 'typing' : on ? 'on' : '';
@@ -1029,6 +1088,12 @@ function contentEl(m) {
     return v;
   }
   if (m.kind === 'pack') return packCardEl(m);
+  if (m.kind === 'call') {
+    const d = document.createElement('div');
+    d.className = 'call-log' + (m.status !== 'done' && m.from !== me ? ' missed' : '');
+    d.textContent = callLabel(m);
+    return d;
+  }
   if (m.kind === 'photo') {
     const img = document.createElement('img');
     img.className = 'photo';
@@ -1226,8 +1291,13 @@ function openMsgMenu(m, x, y) {
     bar.appendChild(b);
   }
   menu.appendChild(bar);
+  const callable = chatOf(m.chatId)?.type === 'direct';
+  if (m.kind === 'call' && callable) {
+    add("📞 Qo'ng'iroq qilish", () => startCall(false));
+    add("📹 Video qo'ng'iroq", () => startCall(true));
+  }
   add('↩️ Javob yozish', () => startReply(m));
-  add('↪️ Uzatish', () => openForward(m));
+  if (m.kind !== 'call') add('↪️ Uzatish', () => openForward(m));
   if (m.from === me && m.kind === 'text') add('✏️ Tahrirlash', () => startEdit(m));
   if (m.kind === 'text') add('📋 Nusxa olish', () => copyText(m.text));
   if (m.kind === 'sticker' && m.image) add("🧩 To'plamni ko'rish", () => openSetView(m));
@@ -1415,12 +1485,13 @@ async function avatarFrom(file) {
     });
     const side = Math.min(img.naturalWidth, img.naturalHeight);
     const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 192;
-    canvas.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 192, 192);
+    const size = Math.min(320, side); // katta ko'rinishda ham tiniq turishi uchun
+    canvas.width = canvas.height = size;
+    canvas.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
     for (const type of ['image/webp', 'image/jpeg']) {
       for (const q of [0.85, 0.7, 0.5]) {
         const data = canvas.toDataURL(type, q);
-        if (data.startsWith(`data:${type};`) && data.length <= 110000) return data;
+        if (data.startsWith(`data:${type};`) && data.length <= 190000) return data;
       }
     }
     throw new Error('too large');
@@ -1437,6 +1508,7 @@ function setAvatar(image) {
 }
 function renderMyAva() {
   if (!me) return;
+  $('meAva').replaceChildren(avaEl(me));
   $('myAva').replaceChildren(avaEl(me));
   $('avaDel').hidden = !users.find((u) => u.name === me)?.avatar;
 }
@@ -1448,6 +1520,74 @@ $('avaFile').onchange = async () => {
   if (!f) return;
   try { setAvatar(await avatarFrom(f)); } catch { alert("Bu rasmni ochib bo'lmadi. Boshqasini tanlang."); }
 };
+
+// ---------- Profil oynasi: suhbatdosh yoki guruh ----------
+function openProfile() {
+  const c = chatOf(currentChat);
+  if (!c) return;
+  const title = chatTitle(c);
+  const direct = c.type === 'direct';
+  $('profTitle').textContent = title;
+  $('profAva').replaceChildren(avaEl(title, false, direct ? undefined : c.avatar || null));
+  $('profSub').textContent = direct ? (isOnline(title) ? 'onlayn' : lastSeenText(title))
+    : c.members.length ? `${c.members.length} a'zo` : 'hamma uchun';
+  const act = $('profActions');
+  act.replaceChildren();
+  const btn = (label, cls, fn) => {
+    const b = document.createElement('button');
+    b.textContent = label;
+    if (cls) b.className = cls;
+    b.onclick = fn;
+    act.appendChild(b);
+  };
+  if (direct) {
+    btn("📞 Qo'ng'iroq", 'gray', () => { closeProfile(); startCall(false); });
+    btn('📹 Video', 'gray', () => { closeProfile(); startCall(true); });
+  } else {
+    btn('📷 Guruh rasmi', 'gray', () => $('gavaFile').click());
+    if (c.avatar) btn('🗑 Olib tashlash', 'gray', () => { if (confirm('Guruh rasmi olib tashlansinmi?')) setGroupAvatar(c.id, null); });
+  }
+  const list = $('profMembers');
+  list.replaceChildren();
+  if (!direct) for (const n of c.members) {
+    list.appendChild(item({
+      title: n === me ? `${n} (siz)` : n, avaName: n, online: isOnline(n),
+      sub: isOnline(n) ? 'onlayn' : lastSeenText(n),
+      onclick: () => { if (n !== me) { closeProfile(); openDirect(n); } },
+    }));
+  }
+  $('profBox').style.display = 'flex';
+}
+const closeProfile = () => { $('profBox').style.display = 'none'; };
+$('profClose').onclick = closeProfile;
+$('profBox').onclick = (e) => { if (e.target === $('profBox')) closeProfile(); };
+document.querySelector('#topbar .left').onclick = openProfile;
+$('meBtn').onclick = () => openSetup();
+function setGroupAvatar(chatId, image) {
+  socket.emit('set_chat_avatar', { chatId, image }, (res) => {
+    if (!res?.ok) return alert(res?.error || "Rasmni saqlab bo'lmadi");
+    notice(image ? '✅ Guruh rasmi yangilandi' : 'Guruh rasmi olib tashlandi');
+  });
+}
+$('gavaFile').onchange = async () => {
+  const f = $('gavaFile').files[0];
+  $('gavaFile').value = '';
+  if (!f || !currentChat) return;
+  try { setGroupAvatar(currentChat, await avatarFrom(f)); } catch { alert("Bu rasmni ochib bo'lmadi. Boshqasini tanlang."); }
+};
+// Guruh rasmi telefonda ham saqlanadi: server qayta ishga tushib uni unutsa, shu nusxadan qaytariladi
+socket.on('chat_avatar', async ({ chatId, avatar, av, by, quiet }) => {
+  const c = chatOf(chatId);
+  if (c) { c.avatar = avatar; c.av = av; }
+  saveChatList();
+  renderSidebar();
+  if (chatId === currentChat && $('profBox').style.display === 'flex') openProfile();
+  if (by !== me && !quiet && c) notice(avatar ? `🖼 ${by} guruh rasmini o'zgartirdi` : `${by} guruh rasmini olib tashladi`);
+  try {
+    const image = avatar ? await readAsDataURL(await (await fetch(avatar)).blob()) : null;
+    await kvSet('gava:' + chatId, { image, av });
+  } catch { /* keyingi safar */ }
+});
 
 // ---------- Videolar (18+) ----------
 let videoUrl = null;
@@ -1601,9 +1741,9 @@ async function onReady(res) {
     localStorage.setItem('cacheOwner', me);
   }
   const known = new Map(((await kvGet('chatList').catch(() => null)) || []).map((c) => [c.id, c]));
-  const bgvs = new Map();
-  for (const c of known.values()) bgvs.set(c.id, c.bgv || 0);
-  for (const c of chats) { known.set(c.id, c); if (c.bgv) bgvs.set(c.id, c.bgv); }
+  const bgvs = new Map(), avs = new Map();
+  for (const c of known.values()) { bgvs.set(c.id, c.bgv || 0); avs.set(c.id, c.av || 0); }
+  for (const c of chats) { known.set(c.id, c); if (c.bgv) bgvs.set(c.id, c.bgv); if (c.av) avs.set(c.id, Math.max(c.av, avs.get(c.id) || 0)); }
   const saved = (await cacheAll('out')).filter((o) => o.me === me && o.time > Date.now() - DAY && !outbox.some((x) => x.cid === o.cid));
   if (saved.length) { outbox = [...saved, ...outbox].sort((a, b) => a.time - b.time); if (currentChat) renderMessages(); }
   const meta = await cacheAll('meta');
@@ -1615,7 +1755,7 @@ async function onReady(res) {
   });
   const fresh = meta.filter((m) => m.time >= Date.now() - DAY).sort((a, b) => b.time - a.time);
   const syncRes = await emitAsync('sync', {
-    chats: [...known.values()].map((c) => ({ id: c.id, type: c.type, name: c.name, members: c.members, bgv: bgvs.get(c.id) || 0,
+    chats: [...known.values()].map((c) => ({ id: c.id, type: c.type, name: c.name, members: c.members, bgv: bgvs.get(c.id) || 0, av: avs.get(c.id) || 0,
       ids: fresh.filter((m) => m.chatId === c.id).map((m) => m.id) })),
     gone: goneAll.filter((g) => g.all).map((g) => g.id),
     hidden: goneAll.filter((g) => !g.all).map((g) => g.id),
@@ -1628,6 +1768,10 @@ async function onReady(res) {
   // Profil rasmi va chat foni
   const ava = localStorage.getItem('myAvatar');
   if (ava && !users.find((u) => u.name === me)?.avatar) socket.emit('set_avatar', { image: ava });
+  for (const id of syncRes?.wantAva || []) {
+    const v = await kvGet('gava:' + id).catch(() => null);
+    if (v?.image) socket.emit('set_chat_avatar', { chatId: id, image: v.image, av: v.av, restore: true });
+  }
   for (const id of syncRes?.wantBg || []) {
     const v = await kvGet('bg:' + id).catch(() => null);
     if (v?.bg) socket.emit('set_chat_bg', { chatId: id, bg: v.bg, restore: true });
@@ -1644,7 +1788,7 @@ async function onReady(res) {
   }
 }
 const saveChatList = () => kvSet('chatList', chats.filter((c) => c.id !== 'general')
-  .map(({ id, type, name, members, bgv }) => ({ id, type, name, members, bgv }))).catch(() => {});
+  .map(({ id, type, name, members, bgv, av }) => ({ id, type, name, members, bgv, av }))).catch(() => {});
 function send(payload) {
   if (currentChat) sendTo(currentChat, payload);
 }
@@ -2635,13 +2779,23 @@ async function keepAwake(on) {
   } catch { /* qo'llab-quvvatlanmaydi */ }
 }
 
+// STUN/TURN ro'yxati oldindan so'raladi: javob berilgan zahoti ulanish boshlanadi
+const iceFor = () => Promise.race([emitAsync('get_ice', null), new Promise((r) => setTimeout(r, 6000, null))])
+  .then((ice) => (Array.isArray(ice) && ice.length ? ice : [{ urls: 'stun:stun.l.google.com:19302' }]));
+const AUDIO = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 async function openCall(name, video, caller) {
   peerName = name;
-  call = { video, caller, facing: 'user' };
-  localStream = await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: true, noiseSuppression: true },
-    video: video ? camWanted('user') : false,
-  });
+  call = { video, caller, facing: 'user', ice: iceFor() };
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO, video: video ? camWanted('user') : false });
+  } catch (err) {
+    if (!video) throw err;
+    // Kamera band yoki ruxsat berilmagan: qo'ng'iroq ovozli davom etadi
+    localStream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO, video: false });
+    video = false;
+    if (call) call.video = false;
+    notice("📷 Kamera ochilmadi, ovozli qo'ng'iroq bo'ladi");
+  }
   if (!call) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; return false; } // shu orada bekor qilingan
   $('localVideo').srcObject = localStream;
   $('localVideo').classList.remove('back');
@@ -2658,13 +2812,33 @@ async function openCall(name, video, caller) {
   return true;
 }
 
+// Suhbatdoshning ovozi: telefon ruxsat bermasa, "Ovozni yoqish" tugmasi chiqadi
+function playRemote() {
+  const v = $('remoteVideo');
+  v.play().then(() => { $('soundBtn').hidden = true; }, () => { if (call) $('soundBtn').hidden = false; });
+}
+$('soundBtn').onclick = playRemote;
 async function createPeer() {
-  const ice = await emitAsync('get_ice', null);
-  if (!localStream) return;
+  const ice = await (call?.ice || iceFor());
+  if (!localStream || !call) return;
   pc = new RTCPeerConnection({ iceServers: ice });
   const me2 = pc;
   localStream.getTracks().forEach((t) => pc.addTrack(t, localStream));
-  pc.ontrack = (e) => { $('remoteVideo').srcObject = e.streams[0]; $('remoteVideo').play().catch(() => {}); };
+  const remote = new MediaStream();
+  pc.ontrack = (e) => {
+    const stream = e.streams[0] || remote; // ayrim brauzerlar oqimsiz trek beradi
+    if (!e.streams[0]) remote.addTrack(e.track);
+    if ($('remoteVideo').srcObject !== stream) $('remoteVideo').srcObject = stream;
+    playRemote();
+  };
+  // Uzoq vaqt ulanmasa, qo'ng'iroq osilib qolmaydi
+  clearTimeout(call.connTimer);
+  call.connTimer = setTimeout(() => {
+    if (pc !== me2 || !call || call.startedAt) return;
+    if (peerName) socket.emit('call_end', { to: peerName });
+    cleanupCall();
+    alert("Ulanib bo'lmadi. Internet sust yoki ikkalangiz turli tarmoqdasiz (masalan, biringiz mobil internetda). Qayta urinib ko'ring.");
+  }, 40000);
   pc.onicecandidate = (e) => {
     if (e.candidate) socket.emit('call_signal', { to: peerName, data: { candidate: e.candidate } });
   };
@@ -2674,6 +2848,7 @@ async function createPeer() {
     clearTimeout(call.retry);
     if (st === 'connected') {
       stopRing();
+      clearTimeout(call.connTimer);
       $('callBox').classList.remove('waiting');
       if (!call.startedAt) call.startedAt = Date.now();
       const tick = () => setCallStatus(fmtDur((Date.now() - call.startedAt) / 1000));
@@ -2689,9 +2864,14 @@ async function createPeer() {
   };
 }
 async function sendOffer(iceRestart = false) {
-  const offer = await pc.createOffer({ iceRestart });
-  await pc.setLocalDescription(offer);
-  socket.emit('call_signal', { to: peerName, data: { sdp: pc.localDescription } });
+  const p = pc;
+  if (!p || p.signalingState !== 'stable') return; // oldingi taklifga javob kutilmoqda
+  try {
+    const offer = await p.createOffer({ iceRestart });
+    if (p !== pc) return;
+    await p.setLocalDescription(offer);
+    socket.emit('call_signal', { to: peerName, data: { sdp: p.localDescription } });
+  } catch (err) { console.error(err); }
 }
 
 async function startCall(video) {
@@ -2749,39 +2929,60 @@ socket.on('call_accepted', async () => {
   if (pc) await sendOffer();
 });
 
+// Bitta noto'g'ri nomzod qolganlarini to'xtatib qo'ymasin
+const addCand = (p, c) => p.addIceCandidate(c).catch((err) => console.warn('ICE:', err.message));
 socket.on('call_signal', async ({ from, data }) => {
-  if (!pc) { if (data.candidate) pendingCands.push(data.candidate); return; }
+  if (!call || from !== peerName || !data) return; // eski yoki begona qo'ng'iroqdan kelgan signal
+  const p = pc;
+  if (!p) { if (data.candidate) pendingCands.push(data.candidate); return; }
   try {
     if (data.sdp) {
-      await pc.setRemoteDescription(data.sdp);
+      await p.setRemoteDescription(data.sdp);
       if (data.sdp.type === 'offer') {
-        const answer = await pc.createAnswer();
-        await pc.setLocalDescription(answer);
-        socket.emit('call_signal', { to: from, data: { sdp: pc.localDescription } });
+        const answer = await p.createAnswer();
+        await p.setLocalDescription(answer);
+        socket.emit('call_signal', { to: from, data: { sdp: p.localDescription } });
       }
-      const waiting = pendingCands;
+      const queued = pendingCands;
       pendingCands = [];
-      for (const c of waiting) await pc.addIceCandidate(c);
+      for (const c of queued) await addCand(p, c);
     } else if (data.candidate) {
-      if (pc.remoteDescription) await pc.addIceCandidate(data.candidate);
+      if (p.remoteDescription) await addCand(p, data.candidate);
       else pendingCands.push(data.candidate);
     }
   } catch (err) { console.error(err); }
 });
+// Suhbatdoshning interneti uzilib, qayta ulandi
+socket.on('call_peer_lost', ({ from }) => { if (call && from === peerName) setCallStatus('Aloqa tiklanmoqda...'); });
+socket.on('call_peer_back', ({ from }) => {
+  if (!call || from !== peerName || !pc) return;
+  if (pc.connectionState === 'connected') return;
+  if (call.caller) sendOffer(true);
+}); 
 
 function notice(text) { showBusy(text); setTimeout(hideBusy, 2200); }
-socket.on('call_rejected', () => { cleanupCall(); notice("Qo'ng'iroq qabul qilinmadi"); });
-socket.on('call_ended', () => {
-  incoming = null;
-  $('incoming').style.display = 'none';
-  stopRing();
-  if (call) { cleanupCall(); notice("Qo'ng'iroq tugadi"); }
+socket.on('call_rejected', ({ from } = {}) => {
+  if (!call || (from && from !== peerName)) return;
+  cleanupCall();
+  notice("Qo'ng'iroq qabul qilinmadi");
+});
+socket.on('call_ended', ({ from, reason } = {}) => {
+  if (incoming && (!from || incoming.from === from)) {
+    incoming = null;
+    $('incoming').style.display = 'none';
+    stopRing();
+  }
+  if (!call || (from && from !== peerName)) return;
+  const caller = call.caller;
+  cleanupCall();
+  notice(reason === 'timeout' && caller ? 'Javob bermadi' : reason === 'lost' ? 'Aloqa uzilib qoldi' : "Qo'ng'iroq tugadi");
 });
 
 function cleanupCall() {
   stopRing();
   keepAwake(false);
-  if (call) { clearInterval(call.timer); clearTimeout(call.retry); call = null; }
+  if (call) { clearInterval(call.timer); clearTimeout(call.retry); clearTimeout(call.connTimer); call = null; }
+  $('soundBtn').hidden = true;
   if (pc) { pc.close(); pc = null; }
   if (localStream) { localStream.getTracks().forEach((t) => t.stop()); localStream = null; }
   $('remoteVideo').srcObject = null;
@@ -3067,7 +3268,8 @@ socket.on('users', (u) => { users = u; renderSidebar(); renderMyAva(); });
 // Server qayta ishga tushsa yoki internet uzilsa, ulanish tiklanganda ismni qayta ro'yxatdan o'tkazamiz
 socket.on('connect', () => {
   if (!me) { if (wantLogin) login(); return; }
-  if (call) cleanupCall(); // aloqa uzilganda server qo'ng'iroqni tugatgan
+  // Gaplashayotganda internet uzilib qaytsa, qo'ng'iroq davom etadi (jiringlayotgan bo'lsa — tugaydi)
+  if (call && !pc) cleanupCall();
   socket.emit('register', credentials(me), (res) => {
     if (!res.ok) { // parol o'zgargan
       me = null;
@@ -3079,10 +3281,19 @@ socket.on('connect', () => {
     }
     setFileKey(res);
     setVideo(res.videoUrl);
+    checkVersion(res.appVersion);
     users = res.users;
     // Server qayta ishga tushgan bo'lsa, ochiq suhbatlar ro'yxatdan yo'qolmasin: hozir tiklanadi
     chats = [...res.chats, ...chats.filter((c) => !res.chats.some((x) => x.id === c.id))];
     onReady(res);
+    if (call && pc && peerName) {
+      const peer = peerName;
+      emitAsync('call_resume', { to: peer }).then((r) => {
+        if (r?.ok || peerName !== peer) return;
+        cleanupCall();
+        notice('Aloqa uzilib qoldi');
+      });
+    }
     renderSidebar();
     loadLibrary();
     const id = currentChat;
