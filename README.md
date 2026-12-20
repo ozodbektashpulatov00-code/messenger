@@ -27,6 +27,17 @@ Bu bepul tunnel manzili har safar o'zgaradi. Doimiy manzil uchun xosting (Render
 - Emoji; stikerlar: rasm, animatsiyali `.tgs`, video `.webm`; tayyor to'plamlar; o'z guruhlarim; stikerni bosganda to'plam ochiladi
 - Ovozli xabar, dumaloq video xabar, galereyadan rasm va video (video 480px gacha kichraytiriladi, 60 soniya)
 - Ovozli va video qo'ng'iroq (faqat shaxsiy chatda)
+- "Yozmoqda..." belgisi (chat sarlavhasida va ro'yxatda)
+- Xabarni o'chirish: hamma uchun (faqat o'z xabari) yoki faqat o'zim uchun
+- Reaksiyalar: 👍 ❤️ 😂 😮 😢 🔥 👏 🙏 (har kim bittadan, qayta bossa olib tashlanadi)
+- Qidiruv: chat va odam nomi bo'yicha, hamda barcha chatlardagi matnli xabarlar ichidan; natijani bossa o'sha xabarga o'tadi
+- Xabarni boshqa chatga uzatish (forward), "Uzatildi: <ism>" belgisi bilan
+- Profil rasmi (Sozlamalar → Profil rasmi; 192px kvadrat, `data.json`da saqlanadi) va oxirgi faollik vaqti
+
+## Kalkulyator
+- `public/calc.js`: tugma barmoq tekkan zahoti ishlaydi, titraydi; ⌫ ni bosib tursa hammasi tozalanadi; uzun misolda shrift kichrayadi.
+- `public/sw.js` (Service Worker): ilova fayllari telefonda saqlanadi, shuning uchun Render bepul tarifida server uxlab yotganda ham kalkulyator darhol ochiladi. Yangi versiya orqada yuklanadi va keyingi ochilishda ko'rinadi. Ilova fayllari ro'yxati o'zgarsa, `CACHE` nomini oshiring (`shell-v2`).
+- Server javoblari gzip bilan siqiladi (`compression`).
 
 ## Stiker kutubxonasi
 `library/library.json`:
@@ -42,7 +53,9 @@ Stiker paneli: yuqorida rasmli bo'limlar (⭐ sevimlilar, 👤 mening stikerlari
 ## Socket hodisalari
 Klient → server: `register`, `open_direct`, `create_group`, `history`, `send_message`, `edit_message`, `mark_read`, `get_library`, `set_start`, `set_file`, `set_finish`, `set_delete`, `has_pack`, `save_pack`, `get_pack`, `call_invite`, `call_accept`, `call_reject`, `call_end`, `call_signal`.
 
-Server → klient: `users`, `chat_added`, `message`, `message_edited`, `messages_read`, `library_changed`, `call_incoming`, `call_accepted`, `call_rejected`, `call_ended`, `call_signal`.
+Klient → server (yangi): `typing`, `delete_message`, `react`, `search`, `set_avatar`.
+
+Server → klient: `users`, `chat_added`, `message`, `message_edited`, `message_deleted`, `message_reacted`, `typing`, `messages_read`, `library_changed`, `call_incoming`, `call_accepted`, `call_rejected`, `call_ended`, `call_signal`.
 
 `send_message` turlari (`kind`): `text`, `sticker` (`image` — data URL yoki `/lib/...`, `packRef`), `voice` (`audio`), `vnote` (`video`), `photo` (`image`), `video` (`video`), `pack` (`pack`), ixtiyoriy `replyTo`.
 

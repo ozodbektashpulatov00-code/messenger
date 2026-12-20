@@ -12,6 +12,9 @@ const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { maxHttpBufferSize: 12 * 1024 * 1024 }); // video/ovoz uchun
 
+app.use(require('compression')()); // HTML/JS 3-4 barobar kichikroq yuklanadi
+// sw.js har doim yangisi tekshirilsin (ilova yangilansa, telefondagi nusxa ham yangilanadi)
+app.get('/sw.js', (req, res, next) => { res.setHeader('Cache-Control', 'no-cache'); next(); });
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Stiker to'plamlari: tayyorlari (library.json) va foydalanuvchi yuklaganlari (user-sets.json)
@@ -99,7 +102,7 @@ function load() {
   try {
     const raw = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
     for (const c of raw.chats || []) chats.set(c.id, { ...c, members: new Set(c.members || []) });
-    for (const u of raw.users || []) users.set(u.name, { name: u.name, socketId: null, lastSeen: u.lastSeen });
+    for (const u of raw.users || []) users.set(u.name, { name: u.name, socketId: null, lastSeen: u.lastSeen, avatar: u.avatar || null });
     // Eski ma'lumotda vaqt yo'q: oxirgi xabar vaqti olinadi
     for (const c of chats.values()) for (const m of c.messages) {
       const u = users.get(m.from) || { name: m.from, socketId: null, lastSeen: 0 };
@@ -116,7 +119,7 @@ function scheduleSave() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     const out = { chats: [...chats.values()].map((c) => ({ ...c, members: [...c.members] })),
-      users: [...users.values()].map(({ name, lastSeen }) => ({ name, lastSeen })) };
+      users: [...users.values()].map(({ name, lastSeen, avatar }) => ({ name, lastSeen, avatar: avatar || null })) };
     fs.writeFile(DATA_FILE, JSON.stringify(out), (err) => err && console.error('Saqlashda xato:', err));
   }, 500);
 }
@@ -151,15 +154,24 @@ const directId = (a, b) => 'd:' + [a, b].sort().join('|');
 const isMember = (c, name) => c.id === GENERAL_ID || c.members.has(name);
 const summary = (c) => ({ id: c.id, type: c.type, name: c.name, members: c.id === GENERAL_ID ? [] : [...c.members] });
 // Ro'yxat uchun: oxirgi xabar va shu odam o'qimagan xabarlar soni
+// "Faqat o'zim uchun" o'chirilgan xabarlar shu odamga ko'rinmaydi
+const visibleTo = (m, name) => !(m.hiddenFor || []).includes(name);
+const messagesFor = (c, name) => c.messages.filter((m) => visibleTo(m, name));
 const summaryFor = (c, name) => {
-  const last = c.messages[c.messages.length - 1];
+  const list = messagesFor(c, name);
+  const last = list[list.length - 1];
   return {
     ...summary(c),
     last: last ? { from: last.from, preview: previewOf(last), time: last.time } : null,
-    unread: c.messages.filter((m) => m.from !== name && !(m.readBy || []).includes(name)).length,
+    unread: list.filter((m) => m.from !== name && !(m.readBy || []).includes(name)).length,
   };
 };
-const publicUsers = () => [...users.values()].map((u) => ({ name: u.name, online: !!u.socketId && u.active, lastSeen: u.lastSeen || null }));
+const publicUsers = () => [...users.values()].map((u) => ({
+  name: u.name, online: !!u.socketId && u.active, lastSeen: u.lastSeen || null, avatar: u.avatar || null,
+}));
+const recipientsOf = (c) => (c.id === GENERAL_ID ? [...users.keys()] : [...c.members]);
+const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👏', '🙏'];
+const MAX_AVATAR_CHARS = 120000;
 const onlineId = (name) => users.get(name)?.socketId;
 const emitTo = (names, event, payload) => {
   for (const n of names) {
@@ -271,7 +283,7 @@ io.on('connection', (socket) => {
     }
     // Qayta ulanish (server qayta ishga tushishi, internet uzilishi) uchun ismni qayta olishga ruxsat beramiz.
     // Suhbat paroli umumiy, shuning uchun ism egaligi alohida tekshirilmaydi.
-    users.set(name, { name, socketId: socket.id, active: true, lastSeen: Date.now() });
+    users.set(name, { name, socketId: socket.id, active: true, lastSeen: Date.now(), avatar: users.get(name)?.avatar || null });
     scheduleSave();
     me = name;
     broadcastUsers();
@@ -313,7 +325,7 @@ io.on('connection', (socket) => {
     const c = chats.get(chatId);
     if (!me || !c || !isMember(c, me)) return ack({ ok: false, messages: [] });
     pruneOldMessages();
-    ack({ ok: true, messages: c.messages });
+    ack({ ok: true, messages: messagesFor(c, me) });
   });
 
   socket.on('send_message', (m = {}, ack = () => {}) => {
@@ -336,6 +348,8 @@ io.on('connection', (socket) => {
       const target = c.messages.find((x) => x.id === m.replyTo);
       if (target) msg.reply = { id: target.id, from: target.from, preview: previewOf(target) };
     }
+    // Uzatilgan (forward) xabar: asl muallif ismi saqlanadi
+    if (typeof m.fwd === 'string' && m.fwd.trim()) msg.fwd = m.fwd.trim().slice(0, 24);
     c.messages.push(msg);
     if (c.messages.length > MAX_MESSAGES) c.messages.shift();
     scheduleSave();
@@ -471,6 +485,82 @@ io.on('connection', (socket) => {
     scheduleSave();
     const recipients = c.id === GENERAL_ID ? [...users.keys()] : [...c.members];
     emitTo(recipients, 'message_edited', { chatId: c.id, id: msg.id, text: newText });
+    ack({ ok: true });
+  });
+
+  // "Yozmoqda..." — chatdagi boshqalarga xabar beriladi (saqlanmaydi)
+  socket.on('typing', ({ chatId } = {}) => {
+    const c = chats.get(chatId);
+    if (!me || !c || !isMember(c, me)) return;
+    emitTo(recipientsOf(c).filter((n) => n !== me), 'typing', { chatId: c.id, from: me });
+  });
+
+  // Xabarni o'chirish: hamma uchun (faqat o'z xabari) yoki faqat o'zim uchun
+  socket.on('delete_message', ({ chatId, msgId, forAll } = {}, ack = () => {}) => {
+    const c = chats.get(chatId);
+    if (!me || !c || !isMember(c, me)) return ack({ ok: false });
+    const msg = c.messages.find((x) => x.id === msgId);
+    if (!msg) return ack({ ok: false, error: 'Xabar topilmadi' });
+    if (forAll) {
+      if (msg.from !== me) return ack({ ok: false, error: "Faqat o'z xabaringizni hamma uchun o'chirish mumkin" });
+      c.messages = c.messages.filter((x) => x !== msg);
+      for (const x of c.messages) {
+        if (x.reply && x.reply.id === msg.id) x.reply.preview = "🗑 O'chirilgan xabar";
+      }
+      emitTo(recipientsOf(c), 'message_deleted', { chatId: c.id, id: msg.id, forAll: true });
+    } else {
+      msg.hiddenFor = [...new Set([...(msg.hiddenFor || []), me])];
+      emitTo([me], 'message_deleted', { chatId: c.id, id: msg.id });
+    }
+    scheduleSave();
+    ack({ ok: true });
+  });
+
+  // Reaksiya: har kim bitta reaksiya qo'yadi; o'sha reaksiyani qayta bossa — olib tashlanadi
+  socket.on('react', ({ chatId, msgId, emoji } = {}, ack = () => {}) => {
+    const c = chats.get(chatId);
+    if (!me || !c || !isMember(c, me)) return ack({ ok: false });
+    const msg = c.messages.find((x) => x.id === msgId);
+    if (!msg || !REACTIONS.includes(emoji)) return ack({ ok: false });
+    const had = (msg.reactions?.[emoji] || []).includes(me);
+    const next = {};
+    for (const [e, names] of Object.entries(msg.reactions || {})) {
+      const left = names.filter((n) => n !== me);
+      if (left.length) next[e] = left;
+    }
+    if (!had) next[emoji] = [...(next[emoji] || []), me];
+    msg.reactions = next;
+    scheduleSave();
+    emitTo(recipientsOf(c), 'message_reacted', { chatId: c.id, id: msg.id, reactions: next });
+    ack({ ok: true });
+  });
+
+  // Barcha chatlarim ichidan matnli xabarlarni qidirish
+  socket.on('search', ({ q } = {}, ack = () => {}) => {
+    const query = String(q || '').trim().toLowerCase().slice(0, 100);
+    if (!me || query.length < 2) return ack({ ok: true, results: [] });
+    const results = [];
+    for (const c of chats.values()) {
+      if (!isMember(c, me)) continue;
+      for (const m of messagesFor(c, me)) {
+        if (m.kind === 'text' && m.text.toLowerCase().includes(query)) {
+          results.push({ chatId: c.id, id: m.id, from: m.from, time: m.time, text: m.text.slice(0, 160) });
+        }
+      }
+    }
+    results.sort((a, b) => b.time - a.time);
+    ack({ ok: true, results: results.slice(0, 60) });
+  });
+
+  // Profil rasmi (kichik rasm, data URL). null — o'chirish.
+  socket.on('set_avatar', ({ image } = {}, ack = () => {}) => {
+    const u = me && users.get(me);
+    if (!u) return ack({ ok: false });
+    if (image !== null && !(typeof image === 'string' && image.length <= MAX_AVATAR_CHARS
+      && /^data:image\/(webp|jpeg|png);base64,/.test(image))) return ack({ ok: false, error: "Rasm juda katta yoki noto'g'ri" });
+    u.avatar = image;
+    scheduleSave();
+    broadcastUsers();
     ack({ ok: true });
   });
 
