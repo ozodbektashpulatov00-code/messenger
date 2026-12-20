@@ -152,7 +152,7 @@ setInterval(pruneOldMessages, 10 * 60 * 1000).unref();
 
 const directId = (a, b) => 'd:' + [a, b].sort().join('|');
 const isMember = (c, name) => c.id === GENERAL_ID || c.members.has(name);
-const summary = (c) => ({ id: c.id, type: c.type, name: c.name, members: c.id === GENERAL_ID ? [] : [...c.members] });
+const summary = (c) => ({ id: c.id, type: c.type, name: c.name, members: c.id === GENERAL_ID ? [] : [...c.members], bgv: c.bgv || 0 });
 // Ro'yxat uchun: oxirgi xabar va shu odam o'qimagan xabarlar soni
 // "Faqat o'zim uchun" o'chirilgan xabarlar shu odamga ko'rinmaydi
 const visibleTo = (m, name) => !(m.hiddenFor || []).includes(name);
@@ -172,6 +172,8 @@ const publicUsers = () => [...users.values()].map((u) => ({
 const recipientsOf = (c) => (c.id === GENERAL_ID ? [...users.keys()] : [...c.members]);
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👏', '🙏'];
 const MAX_AVATAR_CHARS = 120000;
+const CHAT_BGS = ['std', 'tong', 'oqshom', 'bog', 'img'];
+const MAX_BG_CHARS = 3000000;
 const onlineId = (name) => users.get(name)?.socketId;
 const emitTo = (names, event, payload) => {
   for (const n of names) {
@@ -550,6 +552,29 @@ io.on('connection', (socket) => {
     }
     results.sort((a, b) => b.time - a.time);
     ack({ ok: true, results: results.slice(0, 60) });
+  });
+
+  // Chat foni: chatdagi hammaga ko'rinadi. Rasm bo'lsa data URL (1600px gacha).
+  socket.on('set_chat_bg', ({ chatId, bg } = {}, ack = () => {}) => {
+    const c = chats.get(chatId);
+    if (!me || !c || !isMember(c, me) || !bg || typeof bg !== 'object') return ack({ ok: false });
+    if (!CHAT_BGS.includes(bg.id)) return ack({ ok: false });
+    const clean = { id: bg.id, dim: Math.max(0, Math.min(85, Math.round(Number(bg.dim) || 0))) };
+    if (bg.id === 'img') {
+      if (!(typeof bg.image === 'string' && bg.image.length <= MAX_BG_CHARS
+        && /^data:image\/(webp|jpeg|png);base64,/.test(bg.image))) return ack({ ok: false, error: "Rasm juda katta yoki noto'g'ri" });
+      clean.image = bg.image;
+    }
+    c.bg = clean;
+    c.bgv = Date.now();
+    scheduleSave();
+    emitTo(recipientsOf(c), 'chat_bg', { chatId: c.id, bg: clean, bgv: c.bgv, by: me });
+    ack({ ok: true });
+  });
+  socket.on('get_chat_bg', ({ chatId } = {}, ack = () => {}) => {
+    const c = chats.get(chatId);
+    if (!me || !c || !isMember(c, me)) return ack({ ok: false });
+    ack({ ok: true, bg: c.bg || null, bgv: c.bgv || 0 });
   });
 
   // Profil rasmi (kichik rasm, data URL). null — o'chirish.

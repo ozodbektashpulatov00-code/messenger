@@ -32,6 +32,7 @@ Bu bepul tunnel manzili har safar o'zgaradi. Doimiy manzil uchun xosting (Render
 - Reaksiyalar: 👍 ❤️ 😂 😮 😢 🔥 👏 🙏 (har kim bittadan, qayta bossa olib tashlanadi)
 - Qidiruv: chat va odam nomi bo'yicha, hamda barcha chatlardagi matnli xabarlar ichidan; natijani bossa o'sha xabarga o'tadi
 - Xabarni boshqa chatga uzatish (forward), "Uzatildi: <ism>" belgisi bilan
+- Chat foni: chat ochiq turganda tanlangan fon (rang yoki rasm) chatdagi hammaga ko'rinadi va serverda (`data.json`) saqlanadi; chat ochilmaganda tanlangan fon faqat shu brauzerda, umumiy fon qo'yilmagan chatlar uchun
 - Profil rasmi (Sozlamalar → Profil rasmi; 192px kvadrat, `data.json`da saqlanadi) va oxirgi faollik vaqti
 
 ## Kalkulyator
@@ -53,9 +54,9 @@ Stiker paneli: yuqorida rasmli bo'limlar (⭐ sevimlilar, 👤 mening stikerlari
 ## Socket hodisalari
 Klient → server: `register`, `open_direct`, `create_group`, `history`, `send_message`, `edit_message`, `mark_read`, `get_library`, `set_start`, `set_file`, `set_finish`, `set_delete`, `has_pack`, `save_pack`, `get_pack`, `call_invite`, `call_accept`, `call_reject`, `call_end`, `call_signal`.
 
-Klient → server (yangi): `typing`, `delete_message`, `react`, `search`, `set_avatar`.
+Klient → server (yangi): `typing`, `delete_message`, `react`, `search`, `set_avatar`, `set_chat_bg`, `get_chat_bg`.
 
-Server → klient: `users`, `chat_added`, `message`, `message_edited`, `message_deleted`, `message_reacted`, `typing`, `messages_read`, `library_changed`, `call_incoming`, `call_accepted`, `call_rejected`, `call_ended`, `call_signal`.
+Server → klient: `users`, `chat_added`, `message`, `message_edited`, `message_deleted`, `message_reacted`, `typing`, `chat_bg`, `messages_read`, `library_changed`, `call_incoming`, `call_accepted`, `call_rejected`, `call_ended`, `call_signal`.
 
 `send_message` turlari (`kind`): `text`, `sticker` (`image` — data URL yoki `/lib/...`, `packRef`), `voice` (`audio`), `vnote` (`video`), `photo` (`image`), `video` (`video`), `pack` (`pack`), ixtiyoriy `replyTo`.
 

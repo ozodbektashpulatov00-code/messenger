@@ -434,7 +434,8 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
     <input type="file" id="avaFile" accept="image/*" hidden>
     <span class="lbl">Ko'rinish</span>
     <div class="seg" id="themeSeg"><button data-v="auto">Avto</button><button data-v="light">Yorug'</button><button data-v="dark">Tungi</button></div>
-    <span class="lbl">Yozishma foni</span>
+    <span class="lbl" id="bgLbl">Yozishma foni</span>
+    <p class="hint" id="bgHint"></p>
     <div class="swatches" id="bgList"></div>
     <label for="bgDim" id="bgDimLbl">Fon rasmini xiralashtirish</label>
     <input type="range" id="bgDim" min="0" max="85" step="5">
@@ -749,6 +750,7 @@ function openChat(id, focusId = null) {
   if (isPhone() && !history.state?.chat) history.pushState({ chat: true }, ''); // telefonning "orqaga" tugmasi suhbatni yopadi
   $('app').classList.add('chatopen');
   closePanels();
+  loadChatBg(c);
   socket.emit('history', id, (res) => {
     if (id !== currentChat) return;
     messages[id] = res.messages || [];
@@ -764,6 +766,7 @@ function leaveChat() {
   closePanels();
   $('app').classList.remove('chatopen');
   currentChat = null;
+  paintBg();
   renderSidebar();
 }
 $('backBtn').onclick = () => { if (history.state?.chat) history.back(); else leaveChat(); };
@@ -2534,22 +2537,74 @@ const BACKGROUNDS = {
   oqshom: 'linear-gradient(200deg,#233a5e,#4b3468 55%,#1b1426)',
   bog: 'linear-gradient(150deg,#2f6b58,#8fae6b)',
 };
+// Shaxsiy fon (faqat shu brauzerda) — chatga umumiy fon qo'yilmagan bo'lsa ishlatiladi
 let chatBg = { id: 'std', dim: 30, blob: null };
 let bgUrl = null;
+// Chat foni: serverda saqlanadi va chatdagi hammaga ko'rinadi. chatId -> { bgv, bg: {id, dim, image} | null }
+const sharedBg = {};
+const MAX_BG_CHARS = 2900000; // server limiti 3000000 belgi
+const sharedOf = (chatId) => (chatId && sharedBg[chatId]?.bg) || null;
+// Hozir ekrandagi fon: avval chat foni, bo'lmasa shaxsiy fon
+function currentBg() {
+  const sh = sharedOf(currentChat);
+  if (sh) return { id: sh.id, dim: sh.dim, url: sh.image || null, shared: true };
+  return { id: chatBg.id, dim: chatBg.dim, url: bgUrl, shared: false };
+}
 function applyBg() {
   if (bgUrl) { URL.revokeObjectURL(bgUrl); bgUrl = null; }
-  const st = $('messages').style;
   if (chatBg.id === 'img' && chatBg.blob) bgUrl = URL.createObjectURL(chatBg.blob);
-  const image = bgUrl ? `url("${bgUrl}")` : BACKGROUNDS[chatBg.id];
+  paintBg();
+}
+function paintBg() {
+  const st = $('messages').style;
+  const v = currentBg();
+  const image = v.id === 'img' && v.url ? `url("${v.url}")` : BACKGROUNDS[v.id];
   if (image) {
     st.setProperty('--chat-bg', image);
-    st.setProperty('--veil', `color-mix(in srgb,var(--bg) ${chatBg.dim}%,transparent)`);
+    st.setProperty('--veil', `color-mix(in srgb,var(--bg) ${v.dim}%,transparent)`);
   } else {
     st.removeProperty('--chat-bg');
     st.removeProperty('--veil');
   }
 }
+// Chat ochilganda uning foni olinadi (o'zgarmagan bo'lsa — brauzerdagi nusxadan)
+async function loadChatBg(c) {
+  const bgv = c.bgv || 0;
+  if (sharedBg[c.id]?.bgv === bgv) return paintBg();
+  if (!bgv) { sharedBg[c.id] = { bgv: 0, bg: null }; return paintBg(); }
+  const saved = await kvGet('bg:' + c.id).catch(() => null);
+  if (saved?.bgv === bgv) sharedBg[c.id] = saved;
+  else {
+    const res = await emitAsync('get_chat_bg', { chatId: c.id });
+    if (!res?.ok) return;
+    sharedBg[c.id] = { bgv: res.bgv, bg: res.bg };
+    kvSet('bg:' + c.id, sharedBg[c.id]).catch(() => {});
+  }
+  if (c.id === currentChat) { paintBg(); if ($('setupBox').style.display === 'flex') renderSetup(); }
+}
+socket.on('chat_bg', ({ chatId, bg, bgv, by }) => {
+  sharedBg[chatId] = { bgv, bg };
+  const c = chatOf(chatId);
+  if (c) c.bgv = bgv;
+  kvSet('bg:' + chatId, sharedBg[chatId]).catch(() => {});
+  if (chatId === currentChat) {
+    paintBg();
+    if ($('setupBox').style.display === 'flex') renderSetup();
+    if (by !== me) notice(bg ? `🖼 ${by} chat fonini o'zgartirdi` : `${by} chat fonini olib tashladi`);
+  }
+});
+// O'zgarish: chat ochiq bo'lsa — chat foniga (ikkala tomonga), aks holda shaxsiy fonga
 async function saveBg(change) {
+  if (currentChat) {
+    const cur = currentBg();
+    const next = { id: cur.id, dim: cur.dim, image: cur.id === 'img' ? cur.url : undefined, ...change };
+    if (next.id !== 'img') delete next.image;
+    if (next.id === 'img' && !next.image) return;
+    const res = await emitAsync('set_chat_bg', { chatId: currentChat, bg: next });
+    if (!res?.ok) alert(res?.error || "Fonni saqlab bo'lmadi");
+    return;
+  }
+  if (change.image) { change = { ...change, blob: await (await fetch(change.image)).blob() }; delete change.image; }
   chatBg = { ...chatBg, ...change };
   applyBg();
   renderSetup();
@@ -2561,6 +2616,10 @@ function renderSetup() {
     b.classList.toggle('on', b.dataset.v === theme);
     b.onclick = () => { localStorage.setItem('theme', b.dataset.v); applyTheme(); renderSetup(); };
   }
+  const v = currentBg();
+  const c = chatOf(currentChat);
+  $('bgLbl').textContent = c ? `Yozishma foni: ${chatTitle(c)}` : 'Yozishma foni (standart, faqat sizda)';
+  $('bgHint').textContent = c ? "Bu chat foni suhbatdoshingizga ham ko'rinadi." : "Chat ochiq bo'lganda tanlangan fon o'sha chatdagi hammaga ko'rinadi.";
   const list = $('bgList');
   list.innerHTML = '';
   const names = { std: 'Oddiy fon', tong: 'Tong', oqshom: 'Oqshom', bog: "Bog'" };
@@ -2569,7 +2628,7 @@ function renderSetup() {
     b.style.backgroundImage = css || 'linear-gradient(160deg,var(--glow1),var(--panel2),var(--glow2))';
     b.setAttribute('aria-label', names[id]);
     b.title = names[id];
-    b.classList.toggle('on', chatBg.id === id);
+    b.classList.toggle('on', v.id === id);
     b.onclick = () => saveBg({ id });
     list.appendChild(b);
   }
@@ -2578,21 +2637,34 @@ function renderSetup() {
   own.setAttribute('aria-label', 'Galereyadan rasm');
   own.title = 'Galereyadan rasm';
   own.style.backgroundColor = 'var(--panel2)';
-  if (bgUrl) own.style.backgroundImage = `url("${bgUrl}")`;
-  own.classList.toggle('on', chatBg.id === 'img');
+  if (v.id === 'img' && v.url) own.style.backgroundImage = `url("${v.url}")`;
+  own.classList.toggle('on', v.id === 'img');
   own.onclick = () => $('bgFile').click();
   list.appendChild(own);
-  $('bgDim').value = chatBg.dim;
-  $('bgDim').hidden = $('bgDimLbl').hidden = chatBg.id === 'std';
+  $('bgDim').value = v.dim;
+  $('bgDim').hidden = $('bgDimLbl').hidden = v.id === 'std';
 }
-$('bgDim').oninput = () => { chatBg.dim = +$('bgDim').value; applyBg(); };
+$('bgDim').oninput = () => {
+  const sh = sharedOf(currentChat);
+  if (currentChat && sh) sh.dim = +$('bgDim').value; // ko'rib turish uchun; saqlash — qo'yib yuborganda
+  else chatBg.dim = +$('bgDim').value;
+  paintBg();
+};
 $('bgDim').onchange = () => saveBg({ dim: +$('bgDim').value });
 $('bgFile').onchange = async () => {
   const f = $('bgFile').files[0];
   $('bgFile').value = '';
   if (!f) return;
-  try { await saveBg({ id: 'img', blob: await (await fetch(await resizeImage(f, 1920))).blob() }); }
-  catch { alert("Bu rasmni ochib bo'lmadi. Boshqasini tanlang."); }
+  try {
+    showBusy('Fon tayyorlanmoqda...');
+    let image = null;
+    for (const side of [1600, 1280, 960]) {
+      image = await resizeImage(f, side);
+      if (image.length <= MAX_BG_CHARS) break;
+    }
+    hideBusy();
+    await saveBg({ id: 'img', image });
+  } catch { hideBusy(); alert("Bu rasmni ochib bo'lmadi. Boshqasini tanlang."); }
 };
 const openSetup = () => { renderSetup(); renderMyAva(); $('setupBox').style.display = 'flex'; };
 $('setupBtn').onclick = $('bgBtn').onclick = openSetup;
