@@ -13,6 +13,10 @@ const APP_PASSWORD = process.env.APP_PASSWORD || ''; // bo'sh bo'lsa parolsiz ki
 const VIDEO_URL = /^https:\/\/\S+$/.test(process.env.VIDEO_URL || '') ? process.env.VIDEO_URL : '';
 const VIDEO_USERS = (process.env.VIDEO_USERS || '').split(',').map((s) => s.trim()).filter(Boolean);
 const videoFor = (name) => (VIDEO_URL && (!VIDEO_USERS.length || VIDEO_USERS.includes(name)) ? VIDEO_URL : null);
+// Ilova fayllari o'zgarganini telefon bilishi uchun (eski nusxa saqlanib qolmasin)
+const APP_VERSION = crypto.createHash('sha1')
+  .update(['index.html', 'calc.js', 'sw.js'].map((f) => fs.readFileSync(path.join(__dirname, 'public', f))).join('\n'))
+  .digest('hex').slice(0, 12);
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
@@ -44,6 +48,17 @@ app.use('/lib', (req, res, next) => {
   if (!FILE_KEY || (req.headers.cookie || '').split(/; */).includes(`fk=${FILE_KEY}`)) return next();
   res.sendStatus(403);
 });
+// Profil va guruh rasmlari alohida manzilda beriladi: ro'yxat har yangilanganda rasm qayta yuborilmaydi,
+// telefon esa rasmni bir marta yuklab, o'zida saqlaydi (manzildagi ?v= rasm almashganda o'zgaradi)
+function sendDataUrl(res, data) {
+  const m = /^data:(image\/(?:webp|jpeg|png));base64,(.+)$/.exec(data || '');
+  if (!m) return res.sendStatus(404);
+  res.setHeader('Content-Type', m[1]);
+  res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+  res.send(Buffer.from(m[2], 'base64'));
+}
+app.get('/lib/_ava/:name', (req, res) => sendDataUrl(res, users.get(req.params.name)?.avatar));
+app.get('/lib/_gava/:id', (req, res) => sendDataUrl(res, chats.get(req.params.id)?.avatar));
 app.use('/lib', express.static(LIB_DIR, { maxAge: '30d', setHeaders: (res) => res.setHeader('Cache-Control', 'private, max-age=2592000') }));
 
 const MAX_UPLOAD_BYTES = 1024 * 1024;       // bitta stiker
@@ -113,7 +128,7 @@ function load() {
   try {
     const raw = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
     for (const c of raw.chats || []) chats.set(c.id, { ...c, members: new Set(c.members || []) });
-    for (const u of raw.users || []) users.set(u.name, { name: u.name, lastSeen: u.lastSeen, avatar: u.avatar || null });
+    for (const u of raw.users || []) users.set(u.name, { name: u.name, lastSeen: u.lastSeen, avatar: u.avatar || null, av: u.av || 1 });
     // Eski ma'lumotda vaqt yo'q: oxirgi xabar vaqti olinadi
     for (const c of chats.values()) for (const m of c.messages) {
       const u = users.get(m.from) || { name: m.from, lastSeen: 0 };
@@ -130,7 +145,7 @@ function scheduleSave() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     const out = { chats: [...chats.values()].map((c) => ({ ...c, members: [...c.members] })),
-      users: [...users.values()].map(({ name, lastSeen, avatar }) => ({ name, lastSeen, avatar: avatar || null })) };
+      users: [...users.values()].map(({ name, lastSeen, avatar, av }) => ({ name, lastSeen, avatar: avatar || null, av: av || 1 })) };
     fs.writeFile(DATA_FILE, JSON.stringify(out), (err) => err && console.error('Saqlashda xato:', err));
   }, 500);
 }
@@ -164,7 +179,10 @@ setInterval(pruneOldMessages, 10 * 60 * 1000).unref();
 
 const directId = (a, b) => 'd:' + [a, b].sort().join('|');
 const isMember = (c, name) => c.id === GENERAL_ID || c.members.has(name);
-const summary = (c) => ({ id: c.id, type: c.type, name: c.name, members: c.id === GENERAL_ID ? [] : [...c.members], bgv: c.bgv || 0 });
+const avaUrl = (u) => (u?.avatar ? `/lib/_ava/${encodeURIComponent(u.name)}?v=${u.av || 1}` : null);
+const groupAvaUrl = (c) => (c.avatar ? `/lib/_gava/${encodeURIComponent(c.id)}?v=${c.av || 1}` : null);
+const summary = (c) => ({ id: c.id, type: c.type, name: c.name, members: c.id === GENERAL_ID ? [] : [...c.members], bgv: c.bgv || 0,
+  avatar: groupAvaUrl(c), av: c.av || 0 });
 // Ro'yxat uchun: oxirgi xabar va shu odam o'qimagan xabarlar soni
 // "Faqat o'zim uchun" o'chirilgan xabarlar shu odamga ko'rinmaydi
 const visibleTo = (m, name) => !(m.hiddenFor || []).includes(name);
@@ -179,11 +197,11 @@ const summaryFor = (c, name) => {
   };
 };
 const publicUsers = () => [...users.values()].map((u) => ({
-  name: u.name, online: [...(devices.get(u.name)?.values() || [])].some(Boolean), lastSeen: u.lastSeen || null, avatar: u.avatar || null,
+  name: u.name, online: [...(devices.get(u.name)?.values() || [])].some(Boolean), lastSeen: u.lastSeen || null, avatar: avaUrl(u),
 }));
 const recipientsOf = (c) => (c.id === GENERAL_ID ? [...users.keys()] : [...c.members]);
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👏', '🙏'];
-const MAX_AVATAR_CHARS = 120000;
+const MAX_AVATAR_CHARS = 200000;
 const CHAT_BGS = ['std', 'tong', 'oqshom', 'bog', 'img'];
 const MAX_BG_CHARS = 3000000;
 const socketsOf = (name) => [...(devices.get(name)?.keys() || [])];
@@ -232,8 +250,44 @@ function refreshChat(c) {
   }, 500));
 }
 const broadcastUsers = () => io.emit('users', publicUsers());
-const endCall = (a, b) => { inCall.delete(a); inCall.delete(b); };
+const RING_MS = 45000;   // javob berilmasa, qo'ng'iroq shuncha vaqtdan keyin tugaydi
+const RESUME_MS = 15000; // internet uzilib qolsa, qo'ng'iroq darhol uzilmaydi: shuncha kutiladi
+// Qo'ng'iroq tugaganda chatga yoziladi: "📞 Qo'ng'iroq, 2:31" yoki "O'tkazib yuborilgan qo'ng'iroq"
+function logCall(call, status) {
+  const id = directId(call.from, call.to);
+  let c = chats.get(id);
+  if (!c) {
+    c = { id, type: 'direct', name: call.to, members: new Set([call.from, call.to]), messages: [] };
+    chats.set(id, c);
+    emitTo([call.from, call.to], 'chat_added', summary(c));
+  }
+  const msg = {
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7),
+    chatId: c.id, from: call.from, time: Date.now(), kind: 'call',
+    video: !!call.video, status, dur: call.acceptedAt ? Math.round((Date.now() - call.acceptedAt) / 1000) : 0,
+    readBy: status === 'missed' ? [] : [call.to], // javob bergan yoki rad etgan odam uni allaqachon ko'rgan
+  };
+  c.messages.push(msg);
+  if (c.messages.length > MAX_MESSAGES) c.messages.shift();
+  scheduleSave();
+  emitTo([call.from, call.to], 'message', { chatId: c.id, msg });
+}
+// Ikkala tomonni bo'shatadi va natijani chatga yozadi. reason: 'end' | 'reject' | 'timeout' | 'lost'
+function endCall(a, b, reason = 'end') {
+  const call = inCall.get(a)?.call || inCall.get(b)?.call;
+  for (const n of [a, b]) {
+    const x = inCall.get(n);
+    if (x) clearTimeout(x.resume);
+    inCall.delete(n);
+  }
+  if (!call || call.done) return;
+  call.done = true;
+  clearTimeout(call.ring);
+  logCall(call, call.acceptedAt ? 'done' : reason === 'reject' ? 'rejected' : 'missed');
+}
 
+const callText = (m) => `${m.video ? '📹' : '📞'} ${m.status === 'missed' ? "O'tkazib yuborilgan qo'ng'iroq"
+  : m.status === 'rejected' ? "Rad etilgan qo'ng'iroq" : `Qo'ng'iroq, ${Math.floor(m.dur / 60)}:${String(m.dur % 60).padStart(2, '0')}`}`;
 // Javob ko'rinishida chiqadigan qisqa matn
 function previewOf(m) {
   switch (m.kind) {
@@ -244,6 +298,7 @@ function previewOf(m) {
     case 'photo': return '📷 Rasm';
     case 'video': return '🎬 Video';
     case 'pack': return '🧩 Stiker guruhi';
+    case 'call': return callText(m);
     default: return '';
   }
 }
@@ -252,8 +307,11 @@ const isDataUrl = (v, prefix) => typeof v === 'string' && v.startsWith(`data:${p
 const clampDuration = (d) => Math.min(300, Number(d) || 0);
 
 // Xabar turiga qarab tarkibni tekshirish. Noto'g'ri bo'lsa null qaytaradi.
-function buildContent(m) {
+function buildContent(m, restoring = false) {
   switch (m.kind) {
+    case 'call': // qo'ng'iroq yozuvini faqat server yaratadi; telefondan faqat tiklanadi
+      return restoring && ['done', 'missed', 'rejected'].includes(m.status)
+        ? { video: !!m.video, status: m.status, dur: Math.max(0, Math.min(86400, Math.round(Number(m.dur) || 0))) } : null;
     case 'text': {
       const text = String(m.text || '').trim().slice(0, 4000);
       return text ? { text } : null;
@@ -294,7 +352,10 @@ const digest = (v) => crypto.createHash('sha256').update(String(v)).digest();
 const passwordOk = (v) => !APP_PASSWORD || crypto.timingSafeEqual(digest(v || ''), digest(APP_PASSWORD));
 
 // Qo'ng'iroq uchun STUN/TURN. TURN kalitlari faqat serverda turadi, klientga vaqtinchalik ruxsat beriladi.
-const STUN = [{ urls: 'stun:stun.l.google.com:19302' }];
+const STUN = [
+  { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+  { urls: 'stun:stun.cloudflare.com:3478' },
+];
 async function iceServers() {
   const { CF_TURN_KEY_ID, CF_TURN_API_TOKEN, TURN_URL, TURN_USERNAME, TURN_CREDENTIAL } = process.env;
   if (CF_TURN_KEY_ID && CF_TURN_API_TOKEN) {
@@ -336,7 +397,7 @@ io.on('connection', (socket) => {
     // Qayta ulanish (server qayta ishga tushishi, internet uzilishi) uchun ismni qayta olishga ruxsat beramiz.
     // Suhbat paroli umumiy, shuning uchun ism egaligi alohida tekshirilmaydi.
     if (me && me !== name) devices.get(me)?.delete(socket.id);
-    users.set(name, { name, lastSeen: Date.now(), avatar: users.get(name)?.avatar || null });
+    users.set(name, { ...users.get(name), name, lastSeen: Date.now(), avatar: users.get(name)?.avatar || null });
     if (!devices.has(name)) devices.set(name, new Map());
     devices.get(name).set(socket.id, true);
     scheduleSave();
@@ -349,6 +410,7 @@ io.on('connection', (socket) => {
       users: publicUsers(),
       fileKey: FILE_KEY,
       videoUrl: videoFor(name),
+      appVersion: APP_VERSION,
     });
   });
 
@@ -437,7 +499,7 @@ io.on('connection', (socket) => {
       for (const m of c.messages) if (mine.has(m.id) && visibleTo(m, me)) { m.hiddenFor = [...(m.hiddenFor || []), me]; changed = true; }
       if (changed) { scheduleSave(); refreshChat(c); }
     }
-    const want = {}, wantBg = [];
+    const want = {}, wantBg = [], wantAva = [];
     for (const info of (Array.isArray(list) ? list : []).slice(0, 200)) {
       const c = ensureChat(info, me);
       if (!c) continue;
@@ -446,8 +508,9 @@ io.on('connection', (socket) => {
         .filter((id) => MSG_ID_RE.test(id) && !have.has(id) && !gone.has(id));
       if (ids.length) want[c.id] = ids;
       if (!c.bgv && info.bgv) wantBg.push(c.id);
+      if (c.type === 'group' && (Number(info.av) || 0) > (c.av || 0)) wantAva.push(c.id);
     }
-    ack({ ok: true, want, wantBg });
+    ack({ ok: true, want, wantBg, wantAva });
   });
   socket.on('restore_message', ({ chatId, msg } = {}, ack = () => {}) => {
     const c = chats.get(chatId);
@@ -456,7 +519,7 @@ io.on('connection', (socket) => {
       || (c.id !== GENERAL_ID && !c.members.has(msg.from))
       || !(msg.time > now - MESSAGE_TTL_MS && msg.time < now + 60000)
       || c.messages.some((x) => x.id === msg.id || (msg.cid && x.cid === msg.cid && x.from === msg.from))) return ack({ ok: false });
-    const content = buildContent(msg);
+    const content = buildContent(msg, true);
     if (!content) return ack({ ok: false });
     const names = (v) => (Array.isArray(v) ? [...new Set(v.filter(validName))].slice(0, 50) : []);
     const out = { id: msg.id, chatId: c.id, from: msg.from, time: msg.time, kind: msg.kind, ...content, readBy: names(msg.readBy) };
@@ -704,8 +767,24 @@ io.on('connection', (socket) => {
     if (image !== null && !(typeof image === 'string' && image.length <= MAX_AVATAR_CHARS
       && /^data:image\/(webp|jpeg|png);base64,/.test(image))) return ack({ ok: false, error: "Rasm juda katta yoki noto'g'ri" });
     u.avatar = image;
+    u.av = Date.now();
     scheduleSave();
     broadcastUsers();
+    ack({ ok: true });
+  });
+
+  // Guruh rasmi: guruh a'zolaridan istalgani qo'yadi yoki olib tashlaydi.
+  // restore — server qayta ishga tushib rasm yo'qolganda telefondagi nusxadan qaytarish (yangisini bosib ketmaydi)
+  socket.on('set_chat_avatar', ({ chatId, image, av, restore } = {}, ack = () => {}) => {
+    const c = chats.get(chatId);
+    if (!me || !c || c.type !== 'group' || !isMember(c, me)) return ack({ ok: false });
+    if (image !== null && !(typeof image === 'string' && image.length <= MAX_AVATAR_CHARS
+      && /^data:image\/(webp|jpeg|png);base64,/.test(image))) return ack({ ok: false, error: "Rasm juda katta yoki noto'g'ri" });
+    if (restore && (c.av || 0) >= (Number(av) || 0)) return ack({ ok: true });
+    c.avatar = image;
+    c.av = restore ? Math.min(Number(av) || Date.now(), Date.now()) : Date.now();
+    scheduleSave();
+    emitTo(recipientsOf(c), 'chat_avatar', { chatId: c.id, avatar: groupAvaUrl(c), av: c.av, by: me, quiet: !!restore });
     ack({ ok: true });
   });
 
@@ -723,10 +802,20 @@ io.on('connection', (socket) => {
   socket.on('get_ice', async (data, ack = () => {}) => ack(me ? await iceServers() : []));
   socket.on('call_invite', ({ to, video } = {}, ack = () => {}) => {
     if (!me || to === me || !users.has(to)) return ack({ ok: false, error: 'Foydalanuvchi topilmadi' });
-    if (!socketsOf(to).length) return ack({ ok: false, error: 'Foydalanuvchi hozir oflayn' });
+    if (!socketsOf(to).length) {
+      logCall({ from: me, to, video }, 'missed'); // oflayn bo'lsa ham, kirganda kim qo'ng'iroq qilganini ko'radi
+      return ack({ ok: false, error: 'Foydalanuvchi hozir oflayn' });
+    }
     if (inCall.has(me) || inCall.has(to)) return ack({ ok: false, error: 'Chiziq band' });
-    inCall.set(me, { peer: to, sid: socket.id });
-    inCall.set(to, { peer: me, sid: null });
+    const call = { from: me, to, video: !!video, at: Date.now() };
+    inCall.set(me, { peer: to, sid: socket.id, call });
+    inCall.set(to, { peer: me, sid: null, call });
+    call.ring = setTimeout(() => {
+      if (call.acceptedAt || call.done) return;
+      emitCall(me, 'call_ended', { from: to, reason: 'timeout' });
+      emitCall(to, 'call_ended', { from: me, reason: 'timeout' });
+      endCall(me, to, 'timeout');
+    }, RING_MS);
     emitTo([to], 'call_incoming', { from: me, video: !!video });
     ack({ ok: true });
   });
@@ -734,6 +823,8 @@ io.on('connection', (socket) => {
     const mine = inCall.get(me);
     if (!me || mine?.peer !== to || mine.sid) return;
     mine.sid = socket.id;
+    mine.call.acceptedAt = Date.now();
+    clearTimeout(mine.call.ring);
     for (const sid of socketsOf(me)) if (sid !== socket.id) io.to(sid).emit('call_taken'); // boshqa qurilmalar jiringlamasin
     emitCall(to, 'call_accepted', { from: me });
   });
@@ -742,13 +833,23 @@ io.on('connection', (socket) => {
     if (!me || mine?.peer !== to || mine.sid) return;
     emitCall(to, 'call_rejected', { from: me });
     for (const sid of socketsOf(me)) if (sid !== socket.id) io.to(sid).emit('call_taken');
-    endCall(me, to);
+    endCall(me, to, 'reject');
   });
   socket.on('call_end', ({ to } = {}) => {
     const mine = inCall.get(me);
-    if (!me || mine?.peer !== to || (mine.sid && mine.sid !== socket.id)) return;
+    if (!me || mine?.peer !== to || (mine.sid && mine.sid !== socket.id && !mine.lost)) return;
     emitCall(to, 'call_ended', { from: me });
     endCall(me, to);
+  });
+  // Internet uzilib, qayta ulangan qurilma qo'ng'iroqni davom ettiradi
+  socket.on('call_resume', ({ to } = {}, ack = () => {}) => {
+    const mine = inCall.get(me);
+    if (!me || mine?.peer !== to || !mine.lost) return ack({ ok: false });
+    clearTimeout(mine.resume);
+    mine.lost = false;
+    mine.sid = socket.id;
+    emitCall(to, 'call_peer_back', { from: me });
+    ack({ ok: true });
   });
   socket.on('call_signal', ({ to, data } = {}) => {
     const mine = inCall.get(me);
@@ -766,7 +867,17 @@ io.on('connection', (socket) => {
     if (!mine.size) devices.delete(me);
     scheduleSave();
     const callNow = inCall.get(me);
-    if (callNow && (callNow.sid === socket.id || (!callNow.sid && !devices.has(me)))) {
+    if (callNow?.sid === socket.id && callNow.call.acceptedAt) {
+      // Gaplashayotgan qurilma uzildi: biroz kutamiz, internet qaytsa qo'ng'iroq davom etadi
+      callNow.lost = true;
+      emitCall(callNow.peer, 'call_peer_lost', { from: me });
+      const peer = callNow.peer;
+      callNow.resume = setTimeout(() => {
+        if (inCall.get(me) !== callNow) return;
+        emitCall(peer, 'call_ended', { from: me, reason: 'lost' });
+        endCall(me, peer, 'lost');
+      }, RESUME_MS);
+    } else if (callNow && (callNow.sid === socket.id || (!callNow.sid && !devices.has(me)))) {
       emitCall(callNow.peer, 'call_ended', { from: me });
       endCall(me, callNow.peer);
     }
