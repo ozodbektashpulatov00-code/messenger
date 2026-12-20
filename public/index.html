@@ -294,6 +294,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
       <span id="meName"></span>
       <button id="lockBtn" class="icon-btn" aria-label="Kalkulyatorga qaytish" title="Kalkulyatorga qaytish"><svg class="ic" aria-hidden="true"><use href="#i-calc"/></svg></button>
       <button id="newGroupBtn" class="icon-btn" aria-label="Yangi guruh" title="Yangi guruh"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg></button>
+      <button id="videoBtn" class="icon-btn" aria-label="Videolar (18+)" title="Videolar (18+)" hidden>🔞</button>
       <button id="setupBtn" class="icon-btn" aria-label="Sozlamalar" title="Sozlamalar"><svg class="ic" aria-hidden="true"><use href="#i-gear"/></svg></button>
     </header>
     <div class="search"><input id="searchInput" type="search" placeholder="🔍 Qidirish: chat yoki xabar" aria-label="Qidirish" autocomplete="off"></div>
@@ -533,6 +534,7 @@ function login() {
     localStorage.setItem('pass', $('passInput').value);
     localStorage.setItem('auto', '1');
     setFileKey(res);
+    setVideo(res.videoUrl);
     users = res.users;
     chats = res.chats;
     $('meName').textContent = me;
@@ -1341,6 +1343,24 @@ $('avaFile').onchange = async () => {
   $('avaFile').value = '';
   if (!f) return;
   try { setAvatar(await avatarFrom(f)); } catch { alert("Bu rasmni ochib bo'lmadi. Boshqasini tanlang."); }
+};
+
+// ---------- Videolar (18+) ----------
+let videoUrl = null;
+function setVideo(url) {
+  videoUrl = url || null;
+  $('videoBtn').hidden = !videoUrl;
+}
+$('videoBtn').onclick = () => {
+  if (!videoUrl) return;
+  if (!localStorage.getItem('adult18')) {
+    if (!confirm("Bu bo'limda kattalar uchun (18+) videolar bor.\nSiz 18 yoshdan oshganmisiz?")) return;
+    localStorage.setItem('adult18', '1');
+  }
+  // Bunday saytlar boshqa sayt ichida ochilishni taqiqlaydi, shuning uchun alohida oynada ochiladi
+  const w = window.open(videoUrl, '_blank');
+  if (w) w.opener = null; // ochilgan sayt bu sahifaga tegolmasin
+  else if (!window.AndroidApp) location.href = videoUrl;
 };
 
 // ---------- Guruh ----------
@@ -2747,6 +2767,7 @@ socket.on('connect', () => {
   socket.emit('register', credentials(me), (res) => {
     if (!res.ok) return alert(res.error);
     setFileKey(res);
+    setVideo(res.videoUrl);
     users = res.users;
     chats = res.chats;
     renderSidebar();

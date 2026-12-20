@@ -71,6 +71,8 @@ Server → klient: `users`, `chat_added`, `message`, `message_edited`, `message_
 | Nomi | Vazifasi |
 |---|---|
 | APP_PASSWORD | Suhbat paroli |
+| VIDEO_URL | "🔞 Videolar" tugmasi ochadigan havola (https). Bo'sh bo'lsa tugma chiqmaydi |
+| VIDEO_USERS | Ixtiyoriy: tugma kimlarga ko'rinadi (vergul bilan ismlar). Bo'sh bo'lsa — hammaga |
 | CF_TURN_KEY_ID, CF_TURN_API_TOKEN | Cloudflare TURN (qo'ng'iroq mobil internetda ulanishi uchun) |
 | TURN_URL, TURN_USERNAME, TURN_CREDENTIAL | Boshqa TURN server |
 | PORT, DATA_FILE, LIB_DIR | Port va fayllar joyi |

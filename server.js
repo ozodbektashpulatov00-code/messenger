@@ -8,6 +8,11 @@ const { Server } = require('socket.io');
 const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const APP_PASSWORD = process.env.APP_PASSWORD || ''; // bo'sh bo'lsa parolsiz kiriladi
+// "Videolar" bo'limi: havola faqat muhit o'zgaruvchisida turadi (kodda yo'q).
+// VIDEO_USERS bo'sh bo'lsa — hammaga, aks holda vergul bilan berilgan ismlarga ko'rinadi.
+const VIDEO_URL = /^https:\/\/\S+$/.test(process.env.VIDEO_URL || '') ? process.env.VIDEO_URL : '';
+const VIDEO_USERS = (process.env.VIDEO_USERS || '').split(',').map((s) => s.trim()).filter(Boolean);
+const videoFor = (name) => (VIDEO_URL && (!VIDEO_USERS.length || VIDEO_USERS.includes(name)) ? VIDEO_URL : null);
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, { maxHttpBufferSize: 12 * 1024 * 1024 }); // video/ovoz uchun
@@ -295,6 +300,7 @@ io.on('connection', (socket) => {
       chats: [...chats.values()].filter((c) => isMember(c, name)).map((c) => summaryFor(c, name)),
       users: publicUsers(),
       fileKey: FILE_KEY,
+      videoUrl: videoFor(name),
     });
   });
 
