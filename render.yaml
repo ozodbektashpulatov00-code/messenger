@@ -14,6 +14,10 @@ services:
       # Quyidagilarni Render so'raydi, kodga yozilmaydi
       - key: APP_PASSWORD
         sync: false
+      - key: DATABASE_URL     # Neon PostgreSQL ulanish satri: xabarlar server uxlaganda ham saqlanadi
+        sync: false
+      - key: ADMINS           # PIN kodni bekor qila oladiganlar (vergul bilan ismlar)
+        sync: false
       - key: VIDEO_URL        # "Videolar (18+)" bo'limi havolasi; bo'sh bo'lsa tugma chiqmaydi
         sync: false
       - key: VIDEO_USERS      # ixtiyoriy: kimlarga ko'rinadi (vergul bilan ismlar); bo'sh — hammaga
