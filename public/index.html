@@ -86,7 +86,8 @@ input:not([type=range]):focus{border-color:var(--accent)}
 #bgFx{position:absolute;left:0;right:0;z-index:0;pointer-events:none;overflow:hidden;display:flex;align-items:center;justify-content:center;background:radial-gradient(70% 50% at 10% 5%,var(--glow1),transparent),radial-gradient(70% 50% at 95% 100%,var(--glow2),transparent),var(--bg)}
 #bgFx[hidden]{display:none}
 #bgFx::after{content:"";position:absolute;inset:0;background:var(--veil,transparent)}
-#bgFx .fx-stk{width:min(70%,380px);aspect-ratio:1;object-fit:contain;display:block}
+#bgFx .fx-stk{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+#bgFx .fx-stk svg{width:100%!important;height:100%!important}
 .msg{max-width:min(74%,520px);background:var(--panel2);padding:9px 13px 7px;border-radius:18px 18px 18px 6px;align-self:flex-start;overflow-wrap:anywhere;white-space:pre-wrap;line-height:1.38;cursor:pointer;-webkit-touch-callout:none}
 .msg.mine{align-self:flex-end;background:var(--mine);color:var(--mine-ink);border-radius:18px 18px 6px 18px}
 .msg.bare{background:none;padding:2px}
@@ -1132,7 +1133,9 @@ async function startAnim(box, src) {
   try {
     const text = await tgsJson(src);
     if (!box.isConnected) return;
-    box.lottieAnim = lottie.loadAnimation({ container: box, renderer: 'svg', loop: true, autoplay: true, animationData: JSON.parse(text) });
+    // Fondagi stiker butun ekranni to'ldiradi (chetlari kesilsa ham)
+    const rendererSettings = box.closest('#bgFx') ? { preserveAspectRatio: 'xMidYMid slice' } : undefined;
+    box.lottieAnim = lottie.loadAnimation({ container: box, renderer: 'svg', loop: true, autoplay: true, animationData: JSON.parse(text), rendererSettings });
     liveAnims.add(box);
     animObserver.observe(box);
   } catch {
@@ -2160,7 +2163,7 @@ async function openPeek(src, onPick, onDelete = null) {
   $('peekBg').style.display = src.startsWith('/lib/') || src.startsWith('data:') ? '' : 'none';
   $('peekBg').onclick = async () => {
     closePeek();
-    if (await saveBg({ id: 'stk', sticker: src })) notice('🖼 Stiker fonga qo\'yildi');
+    if (await saveBg({ id: 'stk', sticker: src, dim: 0 })) notice('🖼 Stiker fonga qo\'yildi');
   };
   $('peekDel').style.display = onDelete ? '' : 'none';
   $('peekDel').onclick = () => { closePeek(); onDelete(); };
@@ -4177,7 +4180,7 @@ $('wpAdd').onclick = () => $('wpFile').click();
 $('bgSetBtn').onclick = async () => {
   const set = library.find((p) => p.id === stickerTab);
   if (!set || !currentChat) return;
-  if (await saveBg({ id: 'stkset', set: set.id })) notice(`🖼 «${set.name}» fonga qo'yildi: stikerlari har daqiqada almashadi`);
+  if (await saveBg({ id: 'stkset', set: set.id, dim: 0 })) notice(`🖼 «${set.name}» fonga qo'yildi: stikerlari har daqiqada almashadi`);
 };
 $('wpFile').onchange = async () => {
   const files = [...$('wpFile').files];
