@@ -1,7 +1,7 @@
 // Ilova qobig'ini telefonda saqlaydi: server uxlab yotganda ham kalkulyator ochiladi.
 // Sahifaning o'zi avval serverdan so'raladi (yangilik darhol ko'rinsin); javob kechiksa, saqlangan nusxa beriladi.
-const CACHE = 'shell-v4';
-const SHELL = ['/', '/calc.js?v=3', '/manifest.json', '/icon-192.png', '/icon-512.png', '/vendor/lottie_light.min.js', '/socket.io/socket.io.js'];
+const CACHE = 'shell-v5';
+const SHELL = ['/', '/calc.js?v=4', '/manifest.json', '/icon-192.png', '/icon-512.png', '/vendor/lottie_light.min.js', '/socket.io/socket.io.js'];
 const WAIT_MS = 2500;
 
 self.addEventListener('install', (e) => {
