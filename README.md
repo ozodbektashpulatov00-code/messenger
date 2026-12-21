@@ -33,6 +33,9 @@ Bu bepul tunnel manzili har safar o'zgaradi. Doimiy manzil uchun xosting (Render
 - Kalkulyatordan chatga o'tishda yurakcha ichida O va Z animatsiyasi (`playIntro`, ekranga tegilsa o'tib ketadi). Animatsiya sahifa ekranga chiqqan paytda boshlanadi (APK sahifani orqada yuklasa ham o'tib ketmaydi); telefonda "animatsiyalarni o'chirish" yoqilgan bo'lsa, yurak va harflar harakatsiz, sekin paydo bo'ladi
 - "Yozmoqda..." belgisi (chat sarlavhasida va ro'yxatda)
 - Xabarni o'chirish: hamma uchun (faqat o'z xabari) yoki faqat o'zim uchun
+- Chatni tozalash: chatlar ro'yxatida chatni bosib turing (kompyuterda o'ng tugma) yoki chat sarlavhasini bosing → "🧹 Chatni tozalash". Shaxsiy chatda "Faqat o'zim uchun" (suhbatdoshda qoladi) yoki "Menda ham, unda ham" (xabarlar serverdan o'chadi, telefonlardan ham qaytmaydi). Guruhda faqat o'zim uchun. "Faqat o'zim uchun" — serverda chatga `cleared[ism] = vaqt` yoziladi, shu vaqtgacha bo'lgan xabarlar o'sha odamga ko'rinmaydi; chatdagi hamma tozalagan xabarlar serverdan ham o'chadi (`clear_chat`, `chat_cleared`)
+- Chatga kirmasdan o'qildi: ro'yxatda chatni bosib turing → "✓ O'qildi deb belgilash" (yuborganga ✓✓ ko'rinadi)
+- Bildirishnoma: Sozlamalar → "🔔 Bildirishnoma" → Yoqish. Xabar kelganda telefonda faqat "Kalkulyator — Hisoblashni bajaring" chiqadi: matn ham, kim yozgani ham ko'rinmaydi (push xizmatiga ham yuborilmaydi). Ilova ekranda ochiq turganda chiqmaydi; ketma-ket xabarlarda 15 soniyada bir marta jiringlaydi. Bosilsa kalkulyator ochiladi
 - Reaksiyalar: 👍 ❤️ 😂 😮 😢 🔥 👏 🙏 (har kim bittadan, qayta bossa olib tashlanadi)
 - Qidiruv: chat va odam nomi bo'yicha, hamda barcha chatlardagi matnli xabarlar ichidan; natijani bossa o'sha xabarga o'tadi
 - Xabarni boshqa chatga uzatish (forward), "Uzatildi: <ism>" belgisi bilan
@@ -103,9 +106,9 @@ To'plamga ixtiyoriy icon maydoni berish mumkin.
 ## Socket hodisalari
 Klient → server: `register` (`name`, `password`, `pin` yoki `newPin`, `token`, `v: 2`), `open_direct`, `create_group`, `history`, `send_message`, `edit_message`, `mark_read`, `get_library`, `set_start`, `set_file`, `set_finish`, `set_delete`, `has_pack`, `save_pack`, `get_pack`, `call_invite`, `call_accept`, `call_reject`, `call_end`, `call_signal`.
 
-Klient → server (yangi): `logout`, `change_pin`, `reset_pin` (faqat ADMINS), `pin_message` (`msgId: null` — olib tashlash), `typing`, `delete_message`, `react`, `search`, `set_avatar`, `set_chat_bg`, `get_chat_bg`, `set_chat_avatar`, `call_resume`, `wp_add` (`chatId`, `image`), `wp_delete` (`chatId`, `id`).
+Klient → server (yangi): `clear_chat` (`chatId`, `forAll`), `push_key`, `push_sub` (`sub`), `push_unsub` (`endpoint`), `logout`, `change_pin`, `reset_pin` (faqat ADMINS), `pin_message` (`msgId: null` — olib tashlash), `typing`, `delete_message`, `react`, `search`, `set_avatar`, `set_chat_bg`, `get_chat_bg`, `set_chat_avatar`, `call_resume`, `wp_add` (`chatId`, `image`), `wp_delete` (`chatId`, `id`).
 
-Server → klient: `users`, `chat_added`, `message`, `message_edited`, `message_deleted`, `message_reacted`, `typing`, `chat_bg`, `messages_read`, `library_changed`, `call_incoming`, `call_accepted`, `call_rejected`, `call_ended` (`reason`: `timeout`, `lost`), `call_signal`, `call_peer_lost`, `call_peer_back`, `chat_avatar`, `chat_wp` (`chatId`, `wp` — rasm id'lari tartib bilan), `message_pinned`, `session_ended` (`reason`: `pin_changed`, `pin_reset`).
+Server → klient: `chat_cleared` (`chatId`, `at`, `all`, `by`), `users`, `chat_added`, `message`, `message_edited`, `message_deleted`, `message_reacted`, `typing`, `chat_bg`, `messages_read`, `library_changed`, `call_incoming`, `call_accepted`, `call_rejected`, `call_ended` (`reason`: `timeout`, `lost`), `call_signal`, `call_peer_lost`, `call_peer_back`, `chat_avatar`, `chat_wp` (`chatId`, `wp` — rasm id'lari tartib bilan), `message_pinned`, `session_ended` (`reason`: `pin_changed`, `pin_reset`).
 
 `register` javobi: `needPassword`, `needPin` yoki `setPin` (qaysi maydon kerak), muvaffaqiyatda `token` (yangi kalit) va `admin`.
 
@@ -117,7 +120,7 @@ Server → klient: `users`, `chat_added`, `message`, `message_edited`, `message_
 - Suhbat paroli (APP_PASSWORD) umumiy: u faqat yangi ism ochish uchun kerak, keyin har kim o'z PIN kodi bilan kiradi. Bo'sh qoldirilsa, havolani bilgan har kim yangi ism ocha oladi.
 - Har bir xabar va fayl server orqali o'tadi; shifrlanmagan (HTTPS faqat tunnel orqali).
 - TURN kalitlari qo'yilmasa, mobil internetda qo'ng'iroq ulanmasligi mumkin.
-- Bildirishnoma (push) yo'q.
+- Bildirishnoma: Android'da Chrome orqali ishlaydi (ilova yopiq bo'lsa ham). iPhone'da faqat iOS 16.4+ va sayt "Bosh ekranga qo'shish" orqali o'rnatilganda. Telefon quvvatni tejash rejimida bildirishnomani kechiktirishi mumkin.
 - iPhone Safari'da qayta yozilgan videoda ovoz bo'lmasligi mumkin (sinovdan o'tmagan).
 
 ## Sozlamalar (muhit o'zgaruvchilari)
@@ -132,9 +135,10 @@ Server → klient: `users`, `chat_added`, `message`, `message_edited`, `message_
 | VIDEO_USERS | Ixtiyoriy: tugma kimlarga ko'rinadi (vergul bilan ismlar). Bo'sh bo'lsa — hammaga |
 | CF_TURN_KEY_ID, CF_TURN_API_TOKEN | Cloudflare TURN (qo'ng'iroq mobil internetda ulanishi uchun) |
 | TURN_URL, TURN_USERNAME, TURN_CREDENTIAL | Boshqa TURN server |
+| VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY | Ixtiyoriy: bildirishnoma kalitlari. Bo'sh bo'lsa, server o'zi yaratib bazada saqlaydi (`push` yozuvi) |
 | PORT, DATA_FILE, LIB_DIR | Port va fayllar joyi |
 
 Render uchun render.yaml tayyor. Bepul tarifda disk vaqtinchalik, shuning uchun DATABASE_URL qo'ying (yuqoridagi "Doimiy baza"). Usiz server qayta ishga tushsa, xabarlar va ilova ichida yuklangan to'plamlar o'chadi.
 
 ## Keyingi ishlar uchun g'oyalar
-TURN server, push-bildirishnoma (APK kodi kerak), ovozli xabarni 1.5x/2x tezlikda tinglash.
+TURN server, ovozli xabarni 1.5x/2x tezlikda tinglash.

@@ -620,6 +620,9 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
       <div class="dbbar"><i id="dbFill"></i></div>
       <p class="hint" id="dbText" style="white-space:pre-line"></p>
     </div>
+    <span class="lbl">🔔 Bildirishnoma</span>
+    <p class="hint" id="notifHint"></p>
+    <button id="notifBtn" class="gray"></button>
     <button id="pinChangeBtn" class="gray">🔑 PIN kodni o'zgartirish</button>
     <button id="logoutBtn" class="gray">Chiqish</button>
   </div>
@@ -831,11 +834,13 @@ $('pinChangeBtn').onclick = async () => {
   const res = await emitAsync('change_pin', { pin: pin.trim(), newPin: next.trim() });
   if (!res?.ok) return alert(res?.error || "Bo'lmadi");
   localStorage.setItem('tok', res.token);
+  syncPush(); // bildirishnoma yangi kalit bilan qayta bog'lanadi
   notice('🔑 PIN kod o\'zgardi');
 };
 $('logoutBtn').onclick = async () => {
   if (!confirm('Suhbatdan chiqasizmi?')) return;
   // Shu telefonning kaliti serverda ham bekor qilinadi (javob kelmasa ham chiqiladi)
+  await Promise.race([pushOff(), new Promise((r) => setTimeout(r, 2000))]); // chiqqan telefonga bildirishnoma kelmasin
   await Promise.race([emitAsync('logout', {}), new Promise((r) => setTimeout(r, 2000))]);
   localStorage.removeItem('tok');
   localStorage.removeItem('auto');
@@ -929,6 +934,62 @@ function item({ title, sub, time, unread, active, online, onclick, typing = '', 
   b.onclick = onclick;
   return b;
 }
+// Bosib turish (telefonda) yoki o'ng tugma (kompyuterda) — elementga menyu ochiladi
+function onHold(el, fn) {
+  let timer = null, x = 0, y = 0;
+  const cancel = () => clearTimeout(timer);
+  el.addEventListener('pointerdown', (e) => {
+    cancel(); x = e.clientX; y = e.clientY;
+    if (e.pointerType !== 'mouse') timer = setTimeout(() => { swallowClick = true; navigator.vibrate?.(15); fn(x, y); }, 450);
+  });
+  el.addEventListener('pointermove', (e) => { if (Math.hypot(e.clientX - x, e.clientY - y) > 10) cancel(); });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(ev, cancel);
+  el.addEventListener('contextmenu', (e) => { e.preventDefault(); cancel(); fn(e.clientX, e.clientY); });
+}
+// Oddiy ochiluvchi menyu (xabar menyusi bilan bir joyda)
+function popMenu(items, x, y) {
+  const menu = $('msgMenu');
+  menu.innerHTML = '';
+  for (const [label, fn] of items) {
+    const b = document.createElement('button');
+    b.textContent = label;
+    b.onclick = () => { closeMsgMenu(); fn(); };
+    menu.appendChild(b);
+  }
+  menu.style.display = 'flex';
+  menu.style.left = Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + 'px';
+  menu.style.top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + 'px';
+}
+// Chatlar ro'yxatidagi menyu: chatga kirmasdan o'qildi qilish, chatni tozalash
+function chatMenu(c, x, y) {
+  const items = [];
+  if (c.unread) items.push(["✓ O'qildi deb belgilash", () => markChatRead(c.id)]);
+  items.push(['🧹 Chatni tozalash', () => askClearChat(c, x, y)]);
+  popMenu(items, x, y);
+}
+function markChatRead(chatId) {
+  socket.emit('mark_read', { chatId });
+  const c = chatOf(chatId);
+  if (c) { c.unread = 0; renderSidebar(); }
+}
+// Shaxsiy chatda: faqat o'zim uchun yoki ikkalamiz uchun. Guruhda: faqat o'zim uchun.
+function askClearChat(c, x = innerWidth / 2 - 110, y = innerHeight / 2 - 60) {
+  const title = chatTitle(c);
+  if (c.type !== 'direct') {
+    if (confirm(`"${title}" guruhidagi yozishmalar sizdan tozalansinmi? Boshqa a'zolarda qoladi.`)) clearChat(c.id, false);
+    return;
+  }
+  popMenu([
+    ["🧹 Faqat o'zim uchun", () => { if (confirm(`${title} bilan yozishmalar sizdan tozalansinmi? ${title}da qoladi.`)) clearChat(c.id, false); }],
+    [`🗑 Menda ham, ${title}da ham`, () => { if (confirm(`${title} bilan barcha xabarlar ikkalangizdan ham o'chirilsinmi? Qaytarib bo'lmaydi.`)) clearChat(c.id, true); }],
+    ['Bekor qilish', () => {}],
+  ], x, y);
+}
+async function clearChat(chatId, forAll) {
+  const res = await emitAsync('clear_chat', { chatId, forAll });
+  if (!res?.ok) return alert(res?.error || "Tozalab bo'lmadi. Internetni tekshirib, qayta urining.");
+  notice('🧹 Chat tozalandi');
+}
 function fmtDur(sec) {
   const s = Math.floor(sec || 0);
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -985,6 +1046,7 @@ function renderSidebar() {
       img: c.type === 'group' ? c.avatar || null : undefined,
       onclick: () => openChat(c.id),
     }));
+    onHold(cl.lastChild, (x, y) => chatMenu(c, x, y));
   });
 
   const ul = $('userList');
@@ -1743,6 +1805,7 @@ function openProfile() {
     btn('📷 Guruh rasmi', 'gray', () => $('gavaFile').click());
     if (c.avatar) btn('🗑 Olib tashlash', 'gray', () => { if (confirm('Guruh rasmi olib tashlansinmi?')) setGroupAvatar(c.id, null); });
   }
+  btn('🧹 Chatni tozalash', 'gray', () => { closeProfile(); askClearChat(c); });
   const list = $('profMembers');
   list.replaceChildren();
   if (!direct) for (const n of c.members) {
@@ -1932,6 +1995,7 @@ const cacheGone = (id, all) => cacheTx(['msgs', 'meta', 'gone'], (tx) => {
 async function onReady(res) {
   ready = true;
   showNet();
+  syncPush();
   if (localStorage.getItem('cacheOwner') !== me) {
     if (localStorage.getItem('cacheOwner')) { await cacheClear(); await kvSet('chatList', []); localStorage.removeItem('myAvatar'); }
     localStorage.setItem('cacheOwner', me);
@@ -4231,7 +4295,98 @@ async function renderDbUsage() {
   }
   $('dbText').textContent = text;
 }
-const openSetup = () => { renderSetup(); renderMyAva(); renderDbUsage(); $('setupBox').style.display = 'flex'; };
+// ---------- Bildirishnoma ----------
+// Xabar kelganda telefonda faqat "Hisoblashni bajaring" chiqadi: matn ham, kimdanligi ham ko'rinmaydi.
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const b64ToBytes = (b64) => {
+  const s = atob((b64 + '='.repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(s, (ch) => ch.charCodeAt(0));
+};
+const sameKey = (buf, key) => {
+  if (!buf) return false;
+  const a = new Uint8Array(buf), b = b64ToBytes(key);
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+};
+async function currentSub() {
+  if (!pushSupported()) return null;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return (await reg?.pushManager.getSubscription()) || null;
+}
+// Yoqilgan bo'lsa, obunani serverga qayta yuboradi (server kaliti o'zgargan bo'lsa — yangidan obuna bo'ladi)
+async function syncPush() {
+  try {
+    if (localStorage.getItem('pushOn') !== '1' || !pushSupported() || Notification.permission !== 'granted') return;
+    const r = await emitAsync('push_key', null);
+    if (!r?.ok) return;
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (sub && !sameKey(sub.options?.applicationServerKey, r.key)) { await sub.unsubscribe().catch(() => {}); sub = null; }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(r.key) });
+    const res = await emitAsync('push_sub', { sub: sub.toJSON() });
+    if (!res?.ok) console.warn('push_sub', res?.error);
+  } catch (e) { console.warn('push', e); }
+}
+async function pushOn() {
+  if (!pushSupported()) return alert(isIOS ? "iPhone'da avval saytni bosh ekranga qo'shing (pastdagi yo'riqnoma)." : "Bu brauzer bildirishnomani qo'llamaydi. Chrome'da oching.");
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') return renderNotif();
+  showBusy('Bildirishnoma yoqilmoqda...');
+  try {
+    const r = await emitAsync('push_key', null);
+    if (!r?.ok) throw new Error('Server javob bermadi');
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (sub && !sameKey(sub.options?.applicationServerKey, r.key)) { await sub.unsubscribe().catch(() => {}); sub = null; }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(r.key) });
+    const res = await emitAsync('push_sub', { sub: sub.toJSON() });
+    if (!res?.ok) throw new Error(res?.error || "Bo'lmadi");
+    localStorage.setItem('pushOn', '1');
+    notice('🔔 Bildirishnoma yoqildi');
+  } catch (e) {
+    hideBusy();
+    alert("Bildirishnomani yoqib bo'lmadi: " + (e.message || e));
+  }
+  renderNotif();
+}
+async function pushOff() {
+  localStorage.setItem('pushOn', '0');
+  const sub = await currentSub().catch(() => null);
+  if (sub) {
+    await emitAsync('push_unsub', { endpoint: sub.endpoint }).catch(() => {});
+    await sub.unsubscribe().catch(() => {});
+  }
+}
+async function renderNotif() {
+  const hint = $('notifHint'), btn = $('notifBtn');
+  btn.hidden = false;
+  if (isIOS && !standalone()) {
+    hint.textContent = "iPhone'da: Safari'da pastdagi «Ulashish» (□↑) → «Bosh ekranga qo'shish». Keyin bosh ekrandagi Kalkulyator'dan kirib, shu yerdan yoqing (iOS 16.4 va yangisi).";
+    btn.hidden = true;
+    return;
+  }
+  if (!pushSupported()) { hint.textContent = "Bu brauzerda bildirishnoma ishlamaydi. Telefonda Chrome orqali oching."; btn.hidden = true; return; }
+  if (Notification.permission === 'denied') {
+    hint.textContent = "Brauzer bildirishnomani taqiqlagan. Manzil satridagi 🔒 belgisi → «Bildirishnomalar» → «Ruxsat berish», keyin sahifani yangilang.";
+    btn.hidden = true;
+    return;
+  }
+  const on = localStorage.getItem('pushOn') === '1' && Notification.permission === 'granted' && !!(await currentSub().catch(() => null));
+  hint.textContent = on
+    ? "Yoqilgan. Xabar kelganda faqat «Hisoblashni bajaring» chiqadi — matn ham, kimdanligi ham ko'rinmaydi. Ilova ochiq turganda chiqmaydi."
+    : "Xabar kelganda telefonda faqat «Hisoblashni bajaring» deb chiqadi. Kim yozgani va nima yozgani ko'rinmaydi.";
+  btn.textContent = on ? "🔕 O'chirish" : '🔔 Yoqish';
+  btn.onclick = async () => { btn.disabled = true; if (on) { await pushOff(); notice("🔕 Bildirishnoma o'chirildi"); } else await pushOn(); btn.disabled = false; renderNotif(); };
+}
+// Ilova ochilganda eski bildirishnoma olib tashlanadi
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !pushSupported()) return;
+  navigator.serviceWorker.getRegistration().then((reg) => reg?.getNotifications({ tag: 'calc' }))
+    .then((list) => (list || []).forEach((n) => n.close())).catch(() => {});
+});
+
+const openSetup = () => { renderSetup(); renderMyAva(); renderDbUsage(); renderNotif(); $('setupBox').style.display = 'flex'; };
 $('setupBtn').onclick = $('bgBtn').onclick = openSetup;
 $('setupClose').onclick = () => { $('setupBox').style.display = 'none'; };
 $('setupBox').onclick = (e) => { if (e.target === $('setupBox')) $('setupBox').style.display = 'none'; };
@@ -4299,6 +4454,29 @@ socket.on('message_deleted', ({ chatId, id, forAll }) => {
     box.scrollTop = top;
   }
   renderSidebar();
+});
+// Chat tozalandi (shu yoki boshqa qurilmada, yoki suhbatdosh ikkala tomondan tozaladi)
+socket.on('chat_cleared', ({ chatId, at, all, by }) => {
+  const gone = (messages[chatId] || []).filter((m) => all || m.time <= at);
+  messages[chatId] = (messages[chatId] || []).filter((m) => !gone.includes(m));
+  cacheTx(['msgs', 'meta'], (tx) => {
+    for (const m of gone) { tx.objectStore('msgs').delete(m.id); tx.objectStore('meta').delete(m.id); }
+  });
+  // Telefondagi nusxada ochilmagan chatlarning xabarlari ham bo'lishi mumkin
+  cacheAll('meta').then((meta) => cacheTx(['msgs', 'meta'], (tx) => {
+    for (const m of meta) if (m.chatId === chatId && (all || m.time <= at)) { tx.objectStore('msgs').delete(m.id); tx.objectStore('meta').delete(m.id); }
+  }));
+  if (mode && mode.msg.chatId === chatId) endMode(true);
+  const c = chatOf(chatId);
+  if (c) {
+    const last = messages[chatId][messages[chatId].length - 1];
+    c.last = last ? { from: last.from, preview: previewOf(last), time: last.time } : null;
+    c.unread = 0;
+    if (c.pinned && (all || c.pinned.time <= at)) c.pinned = null;
+  }
+  if (chatId === currentChat) { renderMessages(); renderPinBar(); }
+  renderSidebar();
+  if (all && by !== me && c) notice(`🧹 ${by} chatni tozaladi`);
 });
 socket.on('message_reacted', ({ chatId, id, reactions }) => {
   cacheEdit(id, (m) => { m.reactions = reactions; });
