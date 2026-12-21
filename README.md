@@ -62,6 +62,13 @@ Neon'ni ulash:
 3. Render → `kalkulyator` → Environment → `DATABASE_URL` qo'shib, shu satrni qo'ying. `ADMINS` ga o'z ismingizni yozing. Saqlang — server qayta ishga tushadi.
 4. Ilovaga birinchi bo'lib kirib, o'zingizga PIN qo'ying.
 
+### Baza to'lsa: qo'shimcha bepul bazalar
+- Bepul Neon loyihasi 1 GB. Joy ko'p kerak bo'lsa, o'sha Neon hisobida yana loyiha oching va uning satrini Render'ga `DATABASE_URL_2`, `DATABASE_URL_3`, ... deb qo'shing (yoki hammasini `DATABASE_URLS` ga vergul bilan).
+- Asosiy baza (`DATABASE_URL`) chatlar, xabarlar matni va PIN kodlarni saqlaydi; katta fayllar (rasm, ovoz, video, stiker, fon) ham avval shu yerga yoziladi. Asosiy baza 80% ga yetsa, yangi fayllar 2-bazaga, u 95% ga yetsa 3-bazaga o'zi o'tadi. Neon "joy tugadi" xatosini bersa ham server keyingi bazaga o'tadi.
+- Qaysi fayl qaysi bazada ekanini server ishga tushganda qo'shimcha bazalardan o'qiydi, shuning uchun ularning tartibini o'zgartirsa bo'ladi. Lekin qo'shimcha bazani o'chirsangiz yoki satrini olib tashlasangiz, undagi fayllar yo'qoladi. Asosiy `DATABASE_URL` ni almashtirmang.
+- Qo'shimcha baza ulanmasa ham server ishlaydi va uni har daqiqada qayta ulashga urinadi.
+- Admin Sozlamalarda har bir bazaning to'lganini ko'radi. Chegarani `DB_LIMIT_MB` bilan o'zgartirsa bo'ladi (har bir baza uchun, odatda 1024).
+
 ## Xabarlar yo'qolmasligi
 - Yuborilgan xabar avval telefonda navbatda turadi (🕓, IndexedDB `messenger-cache`), server qabul qilgach ketadi. Uzilishda o'zi qayta yuboriladi, `cid` takrorlanishning oldini oladi.
 - Bepul xosting diskni o'chirib yuboradi, shuning uchun telefonlar oxirgi 24 soat nusxasini saqlab, qayta ulanganda serverga qaytaradi (`sync`, `restore_message`, `chat_refresh`). O'chirilgan xabarlar tiklanmaydi.
@@ -118,6 +125,8 @@ Server → klient: `users`, `chat_added`, `message`, `message_edited`, `message_
 |---|---|
 | APP_PASSWORD | Suhbat paroli (yangi ism ochish uchun) |
 | DATABASE_URL | PostgreSQL ulanish satri (Neon). Bo'sh bo'lsa, `data.json` fayliga yoziladi |
+| DATABASE_URL_2, DATABASE_URL_3, ... (yoki DATABASE_URLS) | Qo'shimcha bepul bazalar: asosiy baza to'la boshlasa, yangi fayllar shularga yoziladi |
+| DB_LIMIT_MB | Har bir bazaning hajmi (MB), odatda 1024 |
 | ADMINS | Boshqalarning PIN kodini bekor qila oladiganlar (vergul bilan ismlar) |
 | VIDEO_URL | "🔞 Videolar" tugmasi ochadigan havola (https). Bo'sh bo'lsa tugma chiqmaydi |
 | VIDEO_USERS | Ixtiyoriy: tugma kimlarga ko'rinadi (vergul bilan ismlar). Bo'sh bo'lsa — hammaga |

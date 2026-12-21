@@ -602,7 +602,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
     <div id="dbBox" hidden>
       <span class="lbl">🗄 Baza (faqat admin ko'radi)</span>
       <div class="dbbar"><i id="dbFill"></i></div>
-      <p class="hint" id="dbText"></p>
+      <p class="hint" id="dbText" style="white-space:pre-line"></p>
     </div>
     <button id="pinChangeBtn" class="gray">🔑 PIN kodni o'zgartirish</button>
     <button id="logoutBtn" class="gray">Chiqish</button>
@@ -4063,6 +4063,12 @@ async function renderDbUsage() {
   let text = `Baza: ${fmtSize(r.total)} / ${fmtSize(r.limit)} (${Math.round(pct)}%)`;
   if (r.wp != null) text += ` · fon rasmlari: ${fmtSize(r.wp)}`;
   if (r.kind !== 'postgres') text += ' · baza ulanmagan, faylda saqlanmoqda';
+  // Bir nechta baza bo'lsa, har biri alohida qatorda
+  if (r.dbs?.length > 1) {
+    text += '\n' + r.dbs.map((d) => `${d.n}-baza${d.n === 1 ? ' (asosiy)' : ''}: ${d.ok
+      ? `${fmtSize(d.total)} / ${fmtSize(d.limit)} (${Math.round((d.total / d.limit) * 100)}%)${d.full ? " — to'ldi" : ''}`
+      : 'ulanmadi'}`).join('\n');
+  }
   $('dbText').textContent = text;
 }
 const openSetup = () => { renderSetup(); renderMyAva(); renderDbUsage(); $('setupBox').style.display = 'flex'; };

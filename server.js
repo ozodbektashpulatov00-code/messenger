@@ -13,7 +13,14 @@ const APP_PASSWORD = process.env.APP_PASSWORD || ''; // bo'sh bo'lsa parolsiz ki
 const DATABASE_URL = process.env.DATABASE_URL || '';
 // Boshqalarning PIN kodini bekor qila oladiganlar (vergul bilan ismlar)
 const ADMINS = (process.env.ADMINS || '').split(',').map((s) => s.trim()).filter(Boolean);
-const store = DATABASE_URL ? pgStore(DATABASE_URL) : fileStore(DATA_FILE);
+// Qo'shimcha bepul bazalar: DATABASE_URL_2, DATABASE_URL_3, ... (yoki DATABASE_URLS ro'yxati).
+// Asosiy baza to'la boshlasa, yangi rasm/ovoz/video/stikerlar navbatdagisiga o'zi yoziladi.
+const EXTRA_DB_URLS = [
+  ...Object.keys(process.env).filter((k) => /^DATABASE_URL_\d+$/.test(k)).sort((a, b) => a.slice(13) - b.slice(13)).map((k) => process.env[k]),
+  ...(process.env.DATABASE_URLS || '').split(/[\s,]+/),
+].map((s) => (s || '').trim()).filter((s) => /^postgres(ql)?:\/\//.test(s));
+if (!DATABASE_URL && EXTRA_DB_URLS.length) console.error("DATABASE_URL bo'sh: qo'shimcha bazalar ishlatilmaydi");
+const store = DATABASE_URL ? pgStore([DATABASE_URL, ...EXTRA_DB_URLS]) : fileStore(DATA_FILE);
 // "Videolar" bo'limi: havola faqat muhit o'zgaruvchisida turadi (kodda yo'q).
 // VIDEO_USERS bo'sh bo'lsa — hammaga, aks holda vergul bilan berilgan ismlarga ko'rinadi.
 const VIDEO_URL = /^https:\/\/\S+$/.test(process.env.VIDEO_URL || '') ? process.env.VIDEO_URL : '';
@@ -697,7 +704,7 @@ io.on('connection', (socket) => {
     if (!me || !ADMINS.includes(me)) return ack({ ok: false, error: "Ruxsat yo'q" });
     try {
       const u = await store.usage();
-      ack({ ok: true, kind: store.kind, total: u.total, wp: u.wp, limit: (Number(process.env.DB_LIMIT_MB) || 1024) * 1024 * 1024 });
+      ack({ ok: true, kind: store.kind, total: u.total, wp: u.wp, limit: u.limit || (Number(process.env.DB_LIMIT_MB) || 1024) * 1024 * 1024, dbs: u.dbs || null });
     } catch (err) {
       console.error("Baza hajmini o'qib bo'lmadi:", err.message);
       ack({ ok: false, error: "Bazaga ulanib bo'lmadi" });
@@ -1352,7 +1359,7 @@ io.on('connection', (socket) => {
 // Avval ma'lumot yuklanadi, keyin server ulanishlarni qabul qiladi
 load().then(() => {
   pruneOldMessages();
-  server.listen(PORT, () => console.log(`Server ishga tushdi: http://localhost:${PORT} (saqlash: ${store.kind === 'postgres' ? 'baza' : 'fayl'})`));
+  server.listen(PORT, () => console.log(`Server ishga tushdi: http://localhost:${PORT} (saqlash: ${store.kind === 'postgres' ? (store.count > 1 ? `${store.count} ta baza` : 'baza') : 'fayl'})`));
 }).catch((err) => {
   console.error('Server ishga tushmadi:', err.message);
   process.exit(1);
