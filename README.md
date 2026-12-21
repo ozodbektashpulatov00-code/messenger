@@ -7,7 +7,7 @@ O'z dizayniga ega suhbat **veb-ilovasi** (telefonda bosh ekranga qo'shsa bo'ladi
 - **Klient:** bitta fayl `public/index.html` (HTML + CSS + oddiy JavaScript, framework yo'q).
 - **Qo'ng'iroq:** WebRTC, STUN `stun.l.google.com:19302` (TURN yo'q).
 - **Animatsiyali stikerlar:** `.tgs` (gzip + Lottie JSON), `public/vendor/lottie_light.min.js`.
-- **Saqlash:** `DATABASE_URL` berilsa — PostgreSQL bazasi (bepul Neon), aks holda `data.json` fayli. Kod: `store.js`. Xabarlar 24 soatdan keyin o'chadi (mahkamlangani qoladi). Brauzerda IndexedDB (`messenger-store`: `mystickers`, `packs`, `installedPacks`), ism `localStorage`da.
+- **Saqlash:** `DATABASE_URL` berilsa — PostgreSQL bazasi (bepul Neon), aks holda `data.json` fayli. Kod: `store.js`. Matnlar doimiy saqlanadi; rasm, video va ovozli xabarlar 30 kundan keyin o'chadi (pastda "Tarix"). Brauzerda IndexedDB (`messenger-store`: `mystickers`, `packs`, `installedPacks`), ism `localStorage`da.
 
 ## Ishga tushirish
 ```
@@ -22,8 +22,14 @@ Bu bepul tunnel manzili har safar o'zgaradi. Doimiy manzil uchun xosting (Render
 
 ## Funksiyalar
 - Ism va shaxsiy PIN bilan kirish, onlayn/oflayn holati (pastda "Shaxsiy PIN" bo'limi)
-- Xabarni mahkamlash: xabarni bosib turing → "📌 Mahkamlash". Xabar chat tepasida turadi, bossa o'sha xabarga o'tadi, ✕ olib tashlaydi. Chatdagi istalgan a'zo mahkamlaydi; bir chatda bitta. Mahkamlangan xabar 24 soatdan keyin ham o'chmaydi
+- Xabarni mahkamlash: xabarni bosib turing → "📌 Mahkamlash". Xabar chat tepasida turadi, bossa o'sha xabarga o'tadi, ✕ olib tashlaydi. Chatdagi istalgan a'zo mahkamlaydi; bir chatda bitta. Mahkamlangan rasm yoki video 30 kundan keyin ham o'chmaydi
 - Shaxsiy chat va guruh
+- Saqlangan xabarlar: har kimning faqat o'zi ko'radigan chati (`me:<ism>`, `type: 'saved'`). Yozib qo'yish mumkin yoki istalgan xabarni bosib "🔖 Saqlash". Bu chatdagi rasm va videolar ham o'chmaydi
+- Chatlar ro'yxati: chatni bosib turing → "📌 Tepaga mahkamlash" (20 tagacha) yoki "🔕 Ovozini o'chirish" (shu chatdan bildirishnoma kelmaydi, raqami kulrang; qo'ng'iroq jiringlayveradi). Faqat o'zingizga tegishli, hamma telefonlaringizda bir xil (`chat_pref`, foydalanuvchi yozuvida `tops`, `mutes`)
+- Bir nechta xabarni tanlash: xabarni bosing → "☑️ Tanlash", keyin boshqalarini bosing (100 tagacha). Pastda: nusxa, saqlash, uzatish, o'chirish (`delete_messages`)
+- Matndagi havolalar bosiladi (https://, www. va sayt.uz ko'rinishidagilar), yangi oynada ochiladi
+- Ovozli xabar tezligi: yonidagi tugma 1x → 1.5x → 2x, tanlov eslab qolinadi
+- Chatda kun belgilari (Bugun, Kecha, 5-dekabr); ↓ tugmasi oxirgi xabarlarga qaytaradi
 - Matn (ko'p qatorli: Shift+Enter), javob (reply), tahrirlash, o'qildi belgisi (✓ / ✓✓)
 - Emoji; stikerlar: rasm, animatsiyali `.tgs`, video `.webm`; tayyor to'plamlar; o'z guruhlarim; stikerni bosganda to'plam ochiladi
 - Ovozli xabar, dumaloq video xabar, galereyadan rasm va video (video 480px gacha kichraytiriladi, 60 soniya)
@@ -45,6 +51,14 @@ Bu bepul tunnel manzili har safar o'zgaradi. Doimiy manzil uchun xosting (Render
 - Guruh rasmi: guruh sarlavhasini bosing → "📷 Guruh rasmi" (`set_chat_avatar`, `/lib/_gava/<id>?v=`). Server qayta ishga tushib rasmni unutsa, a'zolarning telefonidagi nusxadan qaytariladi
 - Chat sarlavhasini bosganda profil oynasi: katta rasm, holati, qo'ng'iroq tugmalari; guruhda a'zolar ro'yxati
 
+## Tarix
+- Matn, stiker va qo'ng'iroq yozuvlari o'chmaydi. Rasm, video, dumaloq video, ovozli xabar va ichida o'z fayli bor stikerlar 30 kundan keyin o'chadi (`MEDIA_TTL_MS`). O'chmaydiganlari: mahkamlangan xabar va "Saqlangan xabarlar" chatidagilar.
+- Server ishga tushganda har chatning faqat oxirgi 200 ta xabarini o'qiydi (`HOT_MESSAGES`); eskilari surilganda, qidirilganda yoki o'sha xabarga o'tilganda bazadan o'qiladi (`loadOlder`, `searchOlder`). Xotirada har chatning oxirgi, uzluksiz qismi turadi (`hist`). Bir yillik tarixda ham (70 000 xabar) server tez uyg'onadi va bepul bazaning trafigi tejaladi.
+- Telefon tarixni 60 tadan oladi (`history`: `before`, `from`, `after`, `fromTime`). Rasm, video va ovoz o'rnida manzil keladi: `/lib/_m/<chat>/<xabar>?k=<imzo>`; fayl ekranga yaqinlashganda bir marta yuklanadi. Server katta fayllarni bazaga yozgach xotirada saqlamaydi.
+- Xabar id'si vaqt bilan boshlanadi (36-likda 8 ta belgi): eski xabarlarni topish shunga tayanadi, id ko'rinishini o'zgartirmang.
+- `DATABASE_URL` bo'lmasa, tarix `data.json` faylida turadi (chatda 5000 tagacha xabar) va disk o'chsa yo'qoladi.
+- Hamma uchun tozalangan chatda `clearedAll` vaqti qoladi: undan oldingi xabarlar ko'rinmaydi va telefonlardan qaytmaydi.
+
 ## Shaxsiy PIN
 - Har kim o'z ismi va 4–8 raqamli PIN bilan kiradi. Birinchi kirishda (yangi ism yoki PIN qo'ymagan eski foydalanuvchi) suhbat paroli (APP_PASSWORD) va yangi PIN so'raladi.
 - PIN serverda ochiq saqlanmaydi (scrypt izi). Kirgan telefon kalit (`tok`, localStorage) oladi va keyingi safar PINsiz kiradi. "Chiqish" shu kalitni bekor qiladi.
@@ -55,7 +69,7 @@ Bu bepul tunnel manzili har safar o'zgaradi. Doimiy manzil uchun xosting (Render
 
 ## Doimiy baza (Neon)
 - `DATABASE_URL` bo'lsa, chatlar, xabarlar, rasm/ovoz/videolar, profil va guruh rasmlari, PIN kodlar va ilova ichida yuklangan stiker to'plamlari PostgreSQL'da saqlanadi. Render serveri uxlab qolsa yoki yangilansa ham yo'qolmaydi.
-- Jadvallar o'zi yaratiladi: `kv` (chat, xabar, foydalanuvchi yozuvlari) va `blobs` (katta fayllar). Server uyg'onganda faqat matnlar o'qiladi; rasm va videolar chat ochilganda o'qiladi (bepul tarifdagi oylik 5 GB trafik tejaladi).
+- Jadvallar o'zi yaratiladi: `kv` (chat, xabar, foydalanuvchi yozuvlari) va `blobs` (katta fayllar). Server uyg'onganda faqat oxirgi matnlar o'qiladi; rasm va videolar ko'rilganda o'qiladi (bepul tarifdagi oylik 5 GB trafik tejaladi).
 - Server to'xtashdan oldin (SIGTERM) oxirgi o'zgarishlarni saqlaydi.
 - Baza bo'sh bo'lib, diskda eski `data.json` bo'lsa, u bazaga ko'chiriladi. Render'da disk har yangilanishda o'chadi, shuning uchun oxirgi 24 soat xabarlari telefonlardan qaytariladi (pastdagi `sync`).
 
@@ -107,9 +121,9 @@ To'plamga ixtiyoriy icon maydoni berish mumkin.
 ## Socket hodisalari
 Klient → server: `register` (`name`, `password`, `pin` yoki `newPin`, `token`, `v: 2`), `open_direct`, `create_group`, `history`, `send_message`, `edit_message`, `mark_read`, `get_library`, `set_start`, `set_file`, `set_files`, `set_finish`, `set_delete`, `set_rename` (`id`, `name`), `set_add` (`id`, `files`, `more`), `set_remove` (`id`, `stickers`), `has_pack`, `save_pack`, `get_pack`, `call_invite`, `call_accept`, `call_reject`, `call_end`, `call_signal`.
 
-Klient → server (yangi): `clear_chat` (`chatId`, `forAll`), `push_key`, `push_sub` (`sub`), `push_unsub` (`endpoint`), `logout`, `change_pin`, `reset_pin` (faqat ADMINS), `pin_message` (`msgId: null` — olib tashlash), `typing`, `delete_message`, `react`, `search`, `set_avatar`, `set_chat_bg`, `get_chat_bg`, `set_chat_avatar`, `call_resume`, `wp_add` (`chatId`, `image`), `wp_delete` (`chatId`, `id`).
+Klient → server (yangi): `history` (`{ chatId, limit, before | from | after | fromTime }`, javobda `more`, `newer`), `chat_pref` (`chatId`, `top`, `mute`), `delete_messages` (`chatId`, `ids`, `forAll`), `clear_chat` (`chatId`, `forAll`), `push_key`, `push_sub` (`sub`), `push_unsub` (`endpoint`), `logout`, `change_pin`, `reset_pin` (faqat ADMINS), `pin_message` (`msgId: null` — olib tashlash), `typing`, `delete_message`, `react`, `search`, `set_avatar`, `set_chat_bg`, `get_chat_bg`, `set_chat_avatar`, `call_resume`, `wp_add` (`chatId`, `image`), `wp_delete` (`chatId`, `id`).
 
-Server → klient: `chat_cleared` (`chatId`, `at`, `all`, `by`), `users`, `chat_added`, `message`, `message_edited`, `message_deleted`, `message_reacted`, `typing`, `chat_bg`, `messages_read`, `library_changed`, `call_incoming`, `call_accepted`, `call_rejected`, `call_ended` (`reason`: `timeout`, `lost`), `call_signal`, `call_peer_lost`, `call_peer_back`, `chat_avatar`, `chat_wp` (`chatId`, `wp` — rasm id'lari tartib bilan), `message_pinned`, `session_ended` (`reason`: `pin_changed`, `pin_reset`).
+Server → klient: `chat_prefs` (`tops`, `mutes`), `chat_cleared` (`chatId`, `at`, `all`, `by`), `users`, `chat_added`, `message`, `message_edited`, `message_deleted`, `message_reacted`, `typing`, `chat_bg`, `messages_read`, `library_changed`, `call_incoming`, `call_accepted`, `call_rejected`, `call_ended` (`reason`: `timeout`, `lost`), `call_signal`, `call_peer_lost`, `call_peer_back`, `chat_avatar`, `chat_wp` (`chatId`, `wp` — rasm id'lari tartib bilan), `message_pinned`, `session_ended` (`reason`: `pin_changed`, `pin_reset`).
 
 `register` javobi: `needPassword`, `needPin` yoki `setPin` (qaysi maydon kerak), muvaffaqiyatda `token` (yangi kalit) va `admin`.
 
@@ -142,4 +156,4 @@ Server → klient: `chat_cleared` (`chatId`, `at`, `all`, `by`), `users`, `chat_
 Render uchun render.yaml tayyor. Bepul tarifda disk vaqtinchalik, shuning uchun DATABASE_URL qo'ying (yuqoridagi "Doimiy baza"). Usiz server qayta ishga tushsa, xabarlar va ilova ichida yuklangan to'plamlar o'chadi.
 
 ## Keyingi ishlar uchun g'oyalar
-TURN server, ovozli xabarni 1.5x/2x tezlikda tinglash.
+TURN server, fayl yuborish (PDF, Word, musiqa), guruh a'zolarini boshqarish.
