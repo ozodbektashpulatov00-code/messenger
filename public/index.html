@@ -180,6 +180,18 @@ input:not([type=range]):focus{border-color:var(--accent)}
 .pack-card .pack-preview{display:grid;grid-template-columns:repeat(4,52px);gap:4px;margin-bottom:8px}
 .pack-card .pack-preview .thumb{width:52px;height:52px;object-fit:contain}
 .pack-card .pack-add{width:100%;padding:9px 10px}
+#stkSearch{flex:1;min-width:0;padding:8px 12px;border-radius:10px}
+#stkSuggest{flex:none;display:flex;gap:2px;overflow-x:auto;scrollbar-width:thin;padding:6px 10px;background:var(--panel);border-top:1px solid var(--line)}
+#stkSuggest button{flex:none;background:none;padding:3px}
+#stkSuggest .thumb{width:58px;height:58px;object-fit:contain;display:block}
+.sets-row{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:12px;background:var(--panel2)}
+.sets-row.off{opacity:.55}
+.sets-row .tab-icon{width:36px;height:36px;object-fit:contain;flex:none}
+.sets-row .sets-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sets-row .sets-name small{display:block;color:var(--muted);font-size:12px}
+.sets-row button{flex:none;width:38px;height:38px;padding:0;background:var(--panel);color:var(--text)}
+#setsList{display:flex;flex-direction:column;gap:6px}
+.sheet .hint{color:var(--muted);font-size:13px;margin:0}
 
 #msgMenu{position:fixed;display:none;flex-direction:column;min-width:190px;background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:6px;z-index:16;box-shadow:0 10px 34px rgba(10,5,16,.4)}
 #msgMenu button{background:none;color:var(--text);text-align:left;padding:12px;font-weight:500}
@@ -419,6 +431,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
     <div id="stickerPanel" class="panel">
       <div id="setTabs" class="set-tabs"></div>
       <div class="tab-head">
+        <input id="stkSearch" type="search" placeholder="Emoji yoki so'z: 😂, kulgi, salom" aria-label="Stiker qidirish" hidden>
         <span id="tabTitle" class="tab-title"></span>
         <button id="pickBtn" class="gray">☑ Tanlash</button>
         <button id="delSetBtn" class="gray">🗑 To'plam</button>
@@ -457,6 +470,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
       <div id="ctxActions"></div>
     </div>
 
+    <div id="stkSuggest" hidden></div>
     <div id="composer">
       <button id="attachBtn" class="icon-btn" aria-label="Rasm yoki video yuborish" title="Rasm yoki video"><svg class="ic" aria-hidden="true"><use href="#i-clip"/></svg></button>
       <div class="field">
@@ -494,15 +508,37 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
     <div id="setGrid" class="set-grid"></div>
     <div class="set-actions">
       <button id="setAdd"></button>
+      <button id="setShare" class="gray">📤 Ulashish</button>
       <button id="setReply" class="gray">↩️ Javob</button>
     </div>
   </div>
 </div>
 
+<!-- Stiker to'plamlari: tartib, yashirish, ulashish -->
+<div id="setsBox" class="sheet">
+  <div class="card">
+    <div class="set-head"><h3>Stiker to'plamlari</h3><button id="setsClose" class="icon-btn" aria-label="Yopish"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <p class="hint">⬆⬇ — paneldagi tartib. 🙈 — paneldan yashirish (keyin 👁 bilan qaytadi). 📤 — do'stga yuborish.</p>
+    <div id="setsList"></div>
+    <button id="setsUpload" class="gray">＋ Yangi to'plam yuklash (.tgs, .webm, .webp, .png)</button>
+  </div>
+</div>
+
+<!-- Stiker qo'shish turi -->
+<div id="makeBox" class="sheet">
+  <div class="card">
+    <h3>Stiker qo'shish</h3>
+    <button id="makeEdit">✂️ Rasmdan stiker yasash</button>
+    <button id="makeFiles" class="gray">📁 Tayyor fayllarni qo'shish</button>
+    <button id="makeCancel" class="gray">Bekor qilish</button>
+  </div>
+</div>
+<input type="file" id="editFile" accept="image/*" hidden>
+
 <!-- Xabarni uzatish (forward) -->
 <div id="fwdBox" class="sheet">
   <div class="card">
-    <div class="set-head"><h3>Kimga uzatamiz?</h3><button id="fwdClose" class="icon-btn" aria-label="Yopish"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div class="set-head"><h3 id="fwdTitle">Kimga uzatamiz?</h3><button id="fwdClose" class="icon-btn" aria-label="Yopish"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button></div>
     <div id="fwdList"></div>
   </div>
 </div>
@@ -518,6 +554,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
   <div class="controls">
     <button id="peekSend">➤ Yuborish</button>
     <button id="peekFav" class="gray"></button>
+    <button id="peekEmoji" class="gray"></button>
     <button id="peekDel" class="gray">🗑 O'chirish</button>
   </div>
 </div>
@@ -645,8 +682,13 @@ let library = [];  // serverdagi tayyor stiker to'plamlari
 let stickerTab = null; // 'fav' | 'mine' | to'plam id
 let picking = null;    // o'chirish uchun belgilangan stikerlar (Set) yoki null
 // Shu brauzerdagi ko'rinish: o'chirilgan va do'stdan qo'shilgan to'plamlar
-let prefs = { hiddenSets: [], addedSets: [], hiddenStickers: [] };
+let prefs = { hiddenSets: [], addedSets: [], hiddenStickers: [], order: [] };
 const MY_STICKERS_KEY = 'mystickers';
+// Serverda ham saqlanadigan stiker sozlamalari (yangi telefonda ham qoladi)
+const SYNC_FIELD = { favStickers: 'favs', recentStickers: 'recent', stickerPrefs: 'prefs', stickerTags: 'tags' };
+const syncDirty = new Set();
+let syncTimer = null, syncBusy = false, synced = false;
+let sharedTags = {}; // to'plam egasi (yoki admin) qo'ygan emojilar, hamma ko'radi
 const MAX_STICKER_CHARS = 690000;  // server limiti 700000 belgi
 const MAX_PHOTO_CHARS = 2900000;   // server limiti 3000000 belgi
 const MAX_VIDEO_CHARS = 9000000;   // socket limiti ~12 MB
@@ -735,7 +777,7 @@ function login() {
     $('login').style.display = 'none';
     onReady(res);
     renderSidebar();
-    loadLibrary();
+    loadLibrary(true);
   });
 }
 $('loginForm').onsubmit = (e) => { e.preventDefault(); login(); };
@@ -772,12 +814,13 @@ if (unlocked) enterChat();
 $('lockBtn').onclick = () => { if (window.AndroidApp) AndroidApp.lock(); else location.replace('/'); };
 
 let wantedSet = null; // yuklab bo'lgach ochiladigan to'plam
-function loadLibrary() {
+function loadLibrary(pull = false) {
   socket.emit('get_library', null, async (sets) => {
     prefs = { ...prefs, ...(await kvGet('stickerPrefs')) };
     library = sets || [];
     if (library.some((s) => s.id === wantedSet)) { stickerTab = wantedSet; wantedSet = null; }
     renderStickerPanel();
+    if (pull) pullSync();
   });
 }
 socket.on('library_changed', loadLibrary);
@@ -984,6 +1027,7 @@ async function pinMsg(chatId, msgId) {
 }
 
 function openChat(id, focusId = null) {
+  hideSuggest(); // boshqa suhbatga o'tganda eski stiker tavsiyalari qolmasin
   if (id === currentChat && focusId && messages[id]) return focusMsg(focusId);
   endMode(true);
   currentChat = id;
@@ -1398,6 +1442,7 @@ function openMsgMenu(m, x, y) {
   if (m.from === me && m.kind === 'text') add('✏️ Tahrirlash', () => startEdit(m));
   if (m.kind === 'text') add('📋 Nusxa olish', () => copyText(m.text));
   if (m.kind === 'sticker' && m.image) add("🧩 To'plamni ko'rish", () => openSetView(m));
+  if (m.kind === 'photo' && m.image) add('✂️ Stiker yasash', () => makeStickerFrom(m.image));
   const pinnedNow = chatOf(m.chatId)?.pinned?.id === m.id;
   add(pinnedNow ? '📌 Mahkamdan olish' : '📌 Mahkamlash', () => pinMsg(m.chatId, pinnedNow ? null : m.id));
   if (m.from === me) add("🗑 Hamma uchun o'chirish", () => deleteMsg(m, true));
@@ -1421,7 +1466,7 @@ document.addEventListener('click', (e) => {
     return;
   }
   // Panellar faqat tashqariga yoki o'z tugmasiga bosilganda yopiladi
-  if ($('stickerPanel').classList.contains('open') && !t.closest('#stickerPanel,#stickerBtn,#peekBox')) closePanels();
+  if ($('stickerPanel').classList.contains('open') && !t.closest('#stickerPanel,#stickerBtn,#peekBox,#setsBox,#makeBox,#fwdBox,.stk-editor')) closePanels();
   if ($('emojiPanel').classList.contains('open') && !t.closest('#emojiPanel,#composer')) closePanels();
 }, true);
 document.addEventListener('keydown', (e) => {
@@ -1495,7 +1540,10 @@ function deleteMsg(m, forAll) {
 
 // ---------- Uzatish (forward) ----------
 const FWD_FIELDS = ['text', 'sticker', 'image', 'packRef', 'audio', 'video', 'duration', 'pack'];
-function openForward(m) {
+function openForward(m) { pickChat('Kimga uzatamiz?', (chatId) => forwardTo(m, chatId)); }
+// Suhbat tanlash oynasi (uzatish va to'plam ulashish uchun)
+function pickChat(title, onPick) {
+  $('fwdTitle').textContent = title;
   const list = $('fwdList');
   list.innerHTML = '';
   const sorted = [...chats].sort((a, b) => (b.last?.time || 0) - (a.last?.time || 0));
@@ -1505,7 +1553,7 @@ function openForward(m) {
       title,
       sub: c.type === 'direct' ? 'shaxsiy chat' : 'guruh',
       online: c.type === 'direct' && isOnline(title),
-      onclick: () => forwardTo(m, c.id),
+      onclick: () => { $('fwdBox').style.display = 'none'; onPick(c.id); },
     }));
   }
   $('fwdBox').style.display = 'flex';
@@ -1921,6 +1969,7 @@ function sendText() {
   send({ kind: 'text', text: t });
   $('input').value = '';
   autoGrow();
+  updateSuggest();
 }
 $('sendBtn').onclick = sendText;
 $('input').onkeydown = (e) => {
@@ -1970,9 +2019,16 @@ const stickerAlive = (src) => src.startsWith('data:') || library.some((p) => p.s
 const savePrefs = () => kvSet('stickerPrefs', prefs);
 const isOwn = (set) => set.owner === me;
 // Tayyor va o'zim yuklagan to'plamlar turadi; do'stnikini stikerni bosib qo'shaman
-const setVisible = (set) => prefs.addedSets.includes(set.id)
-  || ((!set.owner || isOwn(set)) && !prefs.hiddenSets.includes(set.id));
-const visibleSets = () => library.filter(setVisible);
+// Panelda ko'rinadiganlar: tayyorlari, o'zimniki va qo'shganlarim; 🙈 bilan yashirilganlari chiqmaydi
+const setMine = (set) => !set.owner || isOwn(set) || prefs.addedSets.includes(set.id);
+const setVisible = (set) => setMine(set) && !prefs.hiddenSets.includes(set.id);
+// Tartib: o'zim surib qo'ygani bo'yicha, qolganlari kelgan tartibda
+function orderedSets(list) {
+  const order = prefs.order || [];
+  const rank = (set) => { const i = order.indexOf(set.id); return i < 0 ? order.length + library.indexOf(set) : i; };
+  return [...list].sort((a, b) => rank(a) - rank(b));
+}
+const visibleSets = () => orderedSets(library.filter(setVisible));
 
 async function addSet(set) {
   prefs.hiddenSets = prefs.hiddenSets.filter((id) => id !== set.id);
@@ -2060,6 +2116,12 @@ async function openPeek(src, onPick, onDelete = null) {
     $('peekFav').textContent = (await loadFavs()).includes(src) ? '★ Sevimlilardan olish' : "☆ Sevimlilarga qo'shish";
   };
   $('peekFav').onclick = async () => { await toggleFav(src); await paintFav(); renderTab(); };
+  const paintEmoji = async () => {
+    const t = await tagsOf(src);
+    $('peekEmoji').textContent = t ? `${t} Emoji` : '😀 Emoji biriktirish';
+  };
+  $('peekEmoji').onclick = async () => { if (await editTags(src)) paintEmoji(); };
+  paintEmoji();
   $('peekDel').style.display = onDelete ? '' : 'none';
   $('peekDel').onclick = () => { closePeek(); onDelete(); };
   await paintFav();
@@ -2076,13 +2138,17 @@ function renderTabs() {
     b.setAttribute('aria-label', title);
     if (id) b.dataset.tab = id;
     b.append(icon);
-    b.onclick = id ? () => { stickerTab = id; picking = null; renderTab(); } : () => $('setFile').click();
+    if (id === 'sets') { delete b.dataset.tab; b.dataset.tool = 'sets'; }
+    b.onclick = id === 'sets' ? openSetsBox
+      : id ? () => { stickerTab = id; picking = null; renderTab(); if (id === 'search') $('stkSearch').focus(); } : () => $('setFile').click();
     tabs.appendChild(b);
   };
+  add('search', 'Qidirish', '🔍');
   add('fav', 'Sevimlilar', '⭐');
   add('mine', 'Mening stikerlarim', '👤');
   visibleSets().forEach((set) => add(set.id, set.name, stickerEl(set.icon || set.stickers[0], 'tab-icon')));
   add(null, "To'plam yuklash", '＋');
+  add('sets', "To'plamlarni boshqarish", '⚙');
 }
 
 // Tarix: eng oxirgi yuborilgan stiker birinchi turadi
@@ -2122,17 +2188,17 @@ async function renderTab() {
   if (!$('stickerPanel').classList.contains('open')) return;
   const turn = ++tabRender;
   const tab = stickerTab;
+  const searching = tab === 'search';
+  $('stkSearch').hidden = !searching;
+  $('tabTitle').hidden = searching;
+  if (searching) return renderSearch(turn);
   const set = library.find((p) => p.id === tab);
   const raw = set ? set.stickers : await (tab === 'fav' ? loadFavs : loadMyStickers)();
   const list = set ? raw.filter((x) => !prefs.hiddenStickers.includes(x)) : raw.filter(stickerAlive);
   await renderRecent();
   if (turn !== tabRender) return; // shu orada boshqa bo'lim tanlangan
 
-  for (const b of $('setTabs').children) {
-    const on = b.dataset.tab === tab;
-    b.classList.toggle('active', on);
-    if (on && tab !== shownTab) b.scrollIntoView({ block: 'nearest', inline: 'center' });
-  }
+  markTab(tab);
   const title = set ? set.name : tab === 'fav' ? 'Sevimlilar' : 'Mening stikerlarim';
   const head = () => paintHead(title, list.length, set);
   head();
@@ -2179,11 +2245,42 @@ async function renderTab() {
   sweepAnims();
 }
 
+function markTab(tab) {
+  for (const b of $('setTabs').children) {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle('active', on);
+    if (on && tab !== shownTab) b.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }
+}
+
+// ---------- Qidiruv: emoji yoki so'z bo'yicha (Telegram'dagi kabi) ----------
+async function renderSearch(turn) {
+  markTab('search');
+  for (const id of ['pickBtn', 'delSetBtn', 'pickAll', 'pickDel', 'pickCancel']) $(id).hidden = true;
+  $('mineBox').hidden = true;
+  $('recentBox').hidden = true;
+  const q = $('stkSearch').value;
+  const found = await searchStickers(q);
+  if (turn !== tabRender) return;
+  $('libGrid').innerHTML = '';
+  found.forEach(({ src, set }) => $('libGrid').appendChild(stickerBtnEl(src, () => sendSticker(src, set))));
+  const empty = $('tabEmpty');
+  empty.hidden = found.length > 0;
+  empty.textContent = q.trim()
+    ? "Hech narsa topilmadi. Stikerni bosib turing va «😀 Emoji» tugmasi bilan unga emoji biriktiring."
+    : "Emoji yoki so'z yozing. Masalan: 😂, kulgi, salom, rahmat, to'plam nomi";
+  if (shownTab !== 'search') $('tabBody').scrollTop = 0;
+  shownTab = 'search';
+  sweepAnims();
+}
+let searchTypeTimer = null;
+$('stkSearch').oninput = () => { clearTimeout(searchTypeTimer); searchTypeTimer = setTimeout(renderTab, 250); };
+
 async function renderStickerPanel() {
   if (!$('stickerPanel').classList.contains('open')) return;
   picking = null;
   const sets = visibleSets();
-  if (stickerTab !== 'fav' && stickerTab !== 'mine' && !sets.some((p) => p.id === stickerTab)) {
+  if (!['fav', 'mine', 'search'].includes(stickerTab) && !sets.some((p) => p.id === stickerTab)) {
     stickerTab = sets.length ? sets[0].id : 'mine';
   }
   shownTab = null;
@@ -2197,7 +2294,16 @@ $('restoreBtn').onclick = async () => {
   const back = library.filter((p) => prefs.hiddenSets.includes(p.id));
   for (const set of back) await addSet(set);
 };
-$('addStickerBtn').onclick = () => $('stickerFile').click();
+$('addStickerBtn').onclick = () => { $('makeBox').style.display = 'flex'; };
+$('makeCancel').onclick = () => { $('makeBox').style.display = 'none'; };
+$('makeBox').onclick = (e) => { if (e.target === $('makeBox')) $('makeBox').style.display = 'none'; };
+$('makeFiles').onclick = () => { $('makeBox').style.display = 'none'; $('stickerFile').click(); };
+$('makeEdit').onclick = () => { $('makeBox').style.display = 'none'; $('editFile').click(); };
+$('editFile').onchange = () => {
+  const f = $('editFile').files[0];
+  $('editFile').value = '';
+  if (f) makeStickerFrom(f);
+};
 // Bitta to'plamning fayllarini tanlab yuklash: serverda saqlanadi, ikkala tomon ham ko'radi
 $('setFile').onchange = async () => {
   const files = [...$('setFile').files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
@@ -2285,7 +2391,8 @@ async function kvGet(key) {
     req.onerror = () => reject(req.error);
   });
 }
-async function kvSet(key, value) {
+async function kvSet(key, value, quiet = false) {
+  if (!quiet && SYNC_FIELD[key]) queueSync(SYNC_FIELD[key]);
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction('kv', 'readwrite');
@@ -2338,6 +2445,375 @@ $('stickerFile').onchange = async () => {
   }
   if (failed > 0) alert(`${failed} ta faylni o'qib bo'lmadi`);
 };
+
+// ---------- Stiker sozlamalarini serverda saqlash (Telegram'dagi kabi) ----------
+// Sevimlilar, oxirgilar, to'plamlar tartibi va emojilar serverda turadi: yangi telefonda ham chiqadi.
+// O'zingiz yuklagan rasm-stiker serverga bir marta, izi (sha256) bilan yoziladi.
+const idCache = new Map(); // stiker -> Promise(id)
+function stickerId(src) {
+  if (!src.startsWith('data:')) return Promise.resolve(src);
+  if (!crypto.subtle) return Promise.resolve(null);
+  if (!idCache.has(src)) {
+    idCache.set(src, crypto.subtle.digest('SHA-256', new TextEncoder().encode(src))
+      .then((buf) => 'h:' + [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 40)));
+  }
+  return idCache.get(src);
+}
+const onServer = new Set(); // serverda borligi aniq izlar
+async function toIds(list) {
+  const ids = [];
+  const byHash = new Map();
+  for (const src of list) {
+    const id = await stickerId(src);
+    if (!id) continue;
+    ids.push(id);
+    if (id.startsWith('h:') && !onServer.has(id)) byHash.set(id.slice(2), src);
+  }
+  if (byHash.size) {
+    const res = await emitAsync('stk_has', { hashes: [...byHash.keys()] });
+    const missing = new Set(res?.missing || []);
+    for (const [h, src] of byHash) {
+      kvSet('d:' + h, src).catch(() => {});
+      if (missing.has(h)) {
+        const put = await emitAsync('stk_put', { data: src });
+        if (!put?.ok || put.h !== h) { ids.splice(ids.indexOf('h:' + h), 1); continue; }
+      }
+      onServer.add('h:' + h);
+    }
+  }
+  return ids;
+}
+// Izlardan stikerlarning o'zini tiklaydi: avval telefondan, bo'lmasa serverdan
+async function fromIds(ids) {
+  const got = new Map();
+  const missing = [];
+  for (const id of ids) {
+    if (!id.startsWith('h:') || got.has(id)) continue;
+    const d = await kvGet('d:' + id.slice(2));
+    if (d) got.set(id, d); else missing.push(id.slice(2));
+  }
+  for (let i = 0; i < missing.length; i += 20) {
+    const res = (await emitAsync('stk_data', { hashes: missing.slice(i, i + 20) })) || {};
+    for (const [h, d] of Object.entries(res)) { got.set('h:' + h, d); await kvSet('d:' + h, d); }
+  }
+  ids.forEach((id) => { if (got.has(id)) { idCache.set(got.get(id), Promise.resolve(id)); onServer.add(id); } });
+  return ids.map((id) => (id.startsWith('h:') ? got.get(id) : id)).filter(Boolean);
+}
+function queueSync(field) {
+  syncDirty.add(field);
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(pushSync, 800);
+}
+async function pushSync() {
+  if (!me || !synced || !syncDirty.size) return; // birinchi o'qishdan keyin yuboriladi
+  if (syncBusy) { syncTimer = setTimeout(pushSync, 600); return; }
+  const fields = [...syncDirty];
+  syncDirty.clear();
+  syncBusy = true;
+  try {
+    const out = {};
+    for (const f of fields) {
+      if (f === 'favs') out.favs = await toIds(await loadFavs());
+      if (f === 'recent') out.recent = await toIds(await loadRecent());
+      if (f === 'prefs') out.prefs = prefs;
+      if (f === 'tags') out.tags = await loadTags();
+    }
+    const res = await emitAsync('stk_set', out);
+    if (!res?.ok) throw new Error('save');
+  } catch {
+    fields.forEach((f) => syncDirty.add(f));
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(pushSync, 5000);
+  } finally {
+    syncBusy = false;
+  }
+}
+const union = (a, b) => [...new Set([...(a || []), ...(b || [])])];
+async function pullSync() {
+  if (!me) return;
+  const res = await emitAsync('stk_get', null);
+  if (!res?.ok) return;
+  sharedTags = res.shared || {};
+  const owner = localStorage.getItem('stkOwner');
+  const st = res.state;
+  if (owner && owner !== me) { // telefonda boshqa odam kirgan edi: uning stikerlari aralashmasin
+    for (const k of Object.keys(SYNC_FIELD)) await kvSet(k, k === 'stickerPrefs' ? {} : k === 'stickerTags' ? {} : [], true);
+    prefs = { hiddenSets: [], addedSets: [], hiddenStickers: [], order: [] };
+    syncDirty.clear();
+  }
+  const first = owner !== me;
+  localStorage.setItem('stkOwner', me);
+  if (!st) { // serverda hali yo'q: shu telefondagisi yuboriladi
+    synced = true;
+    ['favs', 'recent', 'prefs', 'tags'].forEach((f) => syncDirty.add(f));
+  } else {
+    const favs = await fromIds(st.favs || []);
+    const recent = await fromIds(st.recent || []);
+    const p = { hiddenSets: [], addedSets: [], hiddenStickers: [], order: [], ...(st.prefs || {}) };
+    if (first) { // telefondagi eski sevimlilar ham yo'qolmasin
+      await kvSet('favStickers', union(favs, await loadFavs()), true);
+      await kvSet('recentStickers', union(recent, await loadRecent()).slice(0, MAX_RECENT), true);
+      for (const k of ['hiddenSets', 'addedSets', 'hiddenStickers', 'order']) p[k] = union(p[k], prefs[k]);
+      await kvSet('stickerTags', { ...(await loadTags()), ...(st.tags || {}) }, true);
+      ['favs', 'recent', 'prefs', 'tags'].forEach((f) => syncDirty.add(f));
+    } else {
+      if (!syncDirty.has('favs')) await kvSet('favStickers', favs, true);
+      if (!syncDirty.has('recent')) await kvSet('recentStickers', recent, true);
+      if (!syncDirty.has('tags')) await kvSet('stickerTags', st.tags || {}, true);
+    }
+    if (first || !syncDirty.has('prefs')) { prefs = p; await kvSet('stickerPrefs', prefs, true); }
+    synced = true;
+  }
+  if (syncDirty.size) pushSync();
+  renderStickerPanel();
+}
+socket.on('stk_changed', () => pullSync());
+socket.on('tags_changed', ({ id, emoji } = {}) => {
+  if (emoji) sharedTags[id] = emoji; else delete sharedTags[id];
+});
+
+// ---------- Stikerga emoji biriktirish ----------
+const EMOJI_RE = /\p{Extended_Pictographic}\uFE0F?(\u200D\p{Extended_Pictographic}\uFE0F?)*/gu;
+const emojiList = (v) => String(v || '').match(EMOJI_RE) || [];
+const plainEmoji = (v) => String(v || '').replace(/[\uFE0F\u{1F3FB}-\u{1F3FF}]/gu, '');
+const loadTags = async () => (await kvGet('stickerTags')) || {};
+async function tagsOf(src, tags) {
+  const id = await stickerId(src);
+  const mine = (tags || (await loadTags()))[id];
+  return mine || sharedTags[src] || '';
+}
+// O'z to'plamida (tayyor to'plamlarda — admin) emoji hamma uchun saqlanadi, boshqa hollarda faqat o'zingiz uchun
+const canShareTag = (src) => {
+  const set = library.find((p) => p.stickers.includes(src));
+  return !!set && (set.owner ? set.owner === me : isAdmin);
+};
+async function editTags(src) {
+  const shared = canShareTag(src);
+  const v = prompt(shared
+    ? 'Bu stikerga mos emoji(lar)ni yozing. Hamma uchun saqlanadi (masalan 😂 yoki ❤️👍):'
+    : 'Bu stikerga mos emoji(lar)ni yozing (masalan 😂 yoki ❤️👍):', await tagsOf(src));
+  if (v === null) return false;
+  const e = emojiList(v).join('').slice(0, 32);
+  if (v.trim() && !e) { alert('Faqat emoji yozing'); return false; }
+  const id = await stickerId(src);
+  if (!id) { alert("Bu brauzerda emoji saqlab bo'lmadi"); return false; }
+  const tags = await loadTags();
+  if (shared) {
+    const res = await emitAsync('stk_tag_shared', { id: src, emoji: e });
+    if (!res?.ok) { alert(res?.error || "Saqlab bo'lmadi"); return false; }
+    if (e) sharedTags[src] = e; else delete sharedTags[src];
+    delete tags[id];
+  } else if (e) tags[id] = e;
+  else delete tags[id];
+  await kvSet('stickerTags', tags);
+  notice(e ? (shared ? '✓ Emoji hamma uchun saqlandi' : '✓ Emoji saqlandi') : 'Emoji olib tashlandi');
+  return true;
+}
+
+// So'z bilan qidirganda mos emojilar (o'zbekcha va ruscha so'zlar)
+const STICKER_WORDS = {
+  '😂🤣😄😁😆😅': "kul kulgi kulaman kuldim xaxa haha hazil qiziq smeh смех ха",
+  '❤️😍🥰😘💕': "sevgi sevaman yurak yaxshi ko'raman muhabbat love lyublyu люблю",
+  '😢😭😞😔🥺': "yig'la yig'i yig'layman xafa g'amgin afsus achinaman грусть плачу",
+  '😡🤬😠': "jahl jahldor achchiq g'azab zlo злой",
+  '👍👌✅💯': "ok xo'p mayli zo'r yaxshi ha bo'ldi klass класс",
+  '👋🤗': "salom assalomu alaykum xayr hayr privet привет пока",
+  '🙏': "rahmat raxmat iltimos spasibo спасибо",
+  '🎉🥳🎂🎁': "tabrik tabriklayman bayram tug'ilgan kun pozdravlyayu поздравляю",
+  '😮😱😲🤯😨': "hayron voy qo'rqdim qo'rqinchli dahshat shok шок",
+  '😴💤🥱': "uyqu uxla uxlayman yotdim tun xayrli tun spat спать",
+  '🤔🧐': "o'yla o'ylayman nima qanday hmm думаю",
+  '😎🔥': "zo'r ajoyib olov kruto круто",
+  '🍕🍔☕🍵': "ovqat choy qahva yeymiz ichamiz kofe еда",
+  '😘💋': "o'pich o'paman",
+  '🤝': "kelishdik qo'l",
+  '🙄😒': "zerikdim bezor",
+};
+const normWord = (v) => v.toLowerCase().replace(/[’ʻʼ`‘]/g, "'").trim();
+function wordEmojis(q) {
+  const w = normWord(q);
+  if (w.length < 2) return [];
+  const out = [];
+  for (const [emo, words] of Object.entries(STICKER_WORDS)) {
+    if (words.split(' ').some((x) => x.startsWith(w)) || words.includes(w)) out.push(...emojiList(emo));
+  }
+  return out;
+}
+// Qidiruv uchun barcha stikerlar: sevimlilar, oxirgilar, to'plamlar, o'zimniki
+async function stickerPool() {
+  const pool = [];
+  const seen = new Set();
+  const add = (src, set) => { if (!seen.has(src)) { seen.add(src); pool.push({ src, set }); } };
+  (await loadFavs()).filter(stickerAlive).forEach((src) => add(src, null));
+  (await loadRecent()).filter(stickerAlive).forEach((src) => add(src, null));
+  visibleSets().forEach((set) => set.stickers.filter((x) => !prefs.hiddenStickers.includes(x)).forEach((src) => add(src, set)));
+  (await loadMyStickers()).forEach((src) => add(src, null));
+  return pool;
+}
+async function searchStickers(q, limit = 200) {
+  q = String(q || '').trim();
+  if (!q) return [];
+  const typed = emojiList(q);
+  const want = (typed.length ? typed : wordEmojis(q)).map(plainEmoji);
+  const out = [];
+  const seen = new Set();
+  const push = (x) => { if (!seen.has(x.src)) { seen.add(x.src); out.push(x); } };
+  if (want.length) {
+    const tags = await loadTags();
+    for (const x of await stickerPool()) {
+      const t = plainEmoji(await tagsOf(x.src, tags));
+      if (t && want.some((e) => t.includes(e))) push(x);
+      if (out.length >= limit) return out;
+    }
+  }
+  const w = normWord(q);
+  if (!typed.length && w.length >= 2) {
+    for (const set of visibleSets()) {
+      if (!normWord(set.name).includes(w)) continue;
+      set.stickers.filter((x) => !prefs.hiddenStickers.includes(x)).forEach((src) => push({ src, set }));
+    }
+  }
+  return out.slice(0, limit);
+}
+
+// Xabar maydoniga bitta emoji yozilsa, mos stikerlar tepada chiqadi (bosilsa yuboriladi)
+let suggestSeq = 0;
+function hideSuggest() {
+  suggestSeq++;
+  $('stkSuggest').hidden = true;
+  $('stkSuggest').innerHTML = '';
+  sweepAnims();
+}
+async function updateSuggest() {
+  const v = $('input').value.trim();
+  const em = emojiList(v);
+  if (!currentChat || mode?.type === 'edit' || em.length !== 1 || em[0] !== v) return hideSuggest();
+  const seq = ++suggestSeq;
+  const found = await searchStickers(v, 40);
+  if (seq !== suggestSeq) return;
+  const box = $('stkSuggest');
+  box.innerHTML = '';
+  box.hidden = found.length === 0;
+  found.forEach(({ src, set }) => box.appendChild(stickerBtnEl(src, () => {
+    $('input').value = '';
+    autoGrow();
+    hideSuggest();
+    sendSticker(src, set);
+  })));
+  sweepAnims();
+}
+$('input').addEventListener('input', updateSuggest);
+
+// ---------- To'plamlarni boshqarish: tartib, yashirish, ulashish ----------
+function openSetsBox() {
+  renderSetsBox();
+  $('setsBox').style.display = 'flex';
+}
+function closeSetsBox() {
+  $('setsBox').style.display = 'none';
+  $('setsList').innerHTML = '';
+  sweepAnims();
+}
+$('setsClose').onclick = closeSetsBox;
+$('setsBox').onclick = (e) => { if (e.target === $('setsBox')) closeSetsBox(); };
+$('setsUpload').onclick = () => { closeSetsBox(); $('setFile').click(); };
+function renderSetsBox() {
+  const all = orderedSets(library.filter(setMine));
+  const list = $('setsList');
+  list.innerHTML = '';
+  if (!all.length) {
+    const e = document.createElement('p');
+    e.className = 'hint';
+    e.textContent = "Hali to'plam yo'q";
+    list.appendChild(e);
+  }
+  const move = async (i, d) => {
+    const ids = all.map((x) => x.id);
+    [ids[i], ids[i + d]] = [ids[i + d], ids[i]];
+    prefs.order = ids;
+    await savePrefs();
+    renderSetsBox();
+    renderStickerPanel();
+  };
+  all.forEach((set, i) => {
+    const on = setVisible(set);
+    const row = document.createElement('div');
+    row.className = 'sets-row' + (on ? '' : ' off');
+    const name = document.createElement('div');
+    name.className = 'sets-name';
+    name.textContent = set.name;
+    const small = document.createElement('small');
+    small.textContent = `${set.stickers.length} ta stiker${on ? '' : ' · yashirilgan'}${isOwn(set) ? ' · sizniki' : ''}`;
+    name.appendChild(small);
+    const btn = (text, title, fn, disabled = false) => {
+      const b = document.createElement('button');
+      b.textContent = text;
+      b.title = title;
+      b.setAttribute('aria-label', title);
+      b.disabled = disabled;
+      b.onclick = fn;
+      return b;
+    };
+    row.append(
+      stickerEl(set.icon || set.stickers[0], 'tab-icon'), name,
+      btn('⬆', 'Yuqoriga', () => move(i, -1), i === 0),
+      btn('⬇', 'Pastga', () => move(i, 1), i === all.length - 1),
+      btn('📤', "Do'stga yuborish", () => { closeSetsBox(); shareSetTo(set); }),
+      btn(on ? '🙈' : '👁', on ? 'Paneldan yashirish' : 'Panelga qaytarish', async () => {
+        prefs.hiddenSets = on ? [...prefs.hiddenSets, set.id] : prefs.hiddenSets.filter((x) => x !== set.id);
+        await savePrefs();
+        renderSetsBox();
+        renderStickerPanel();
+      }),
+    );
+    list.appendChild(row);
+  });
+  sweepAnims();
+}
+// To'plamni suhbatga kartochka qilib yuboradi: do'st bir bosishda o'ziga qo'shadi
+function shareSetTo(set) {
+  if (!set || set.id.startsWith('one:')) return;
+  pickChat("To'plamni kimga yuboramiz?", async (chatId) => {
+    const lib = set.id.startsWith('lib:');
+    if (!lib && set.stickers.reduce((n, x) => n + x.length, 0) > MAX_PACK_CHARS) return alert("To'plam juda katta");
+    if (chatId !== currentChat) openChat(chatId);
+    sendTo(chatId, { kind: 'pack', pack: { id: set.id, name: set.name, stickers: set.stickers.slice(0, MAX_PACK_STICKERS), ...(lib ? { lib: true } : {}) } }, null);
+    closePanels();
+    notice("📤 To'plam yuborildi");
+  });
+}
+
+// ---------- Rasmdan stiker yasash (muharrir alohida faylda, kerak bo'lganda yuklanadi) ----------
+let editorLoad = null;
+function loadEditor() {
+  if (!editorLoad) {
+    editorLoad = new Promise((resolve, reject) => {
+      const sc = document.createElement('script');
+      sc.src = '/sticker-editor.js?v=1';
+      sc.onload = resolve;
+      sc.onerror = () => { editorLoad = null; sc.remove(); reject(new Error('load')); };
+      document.head.appendChild(sc);
+    });
+  }
+  return editorLoad;
+}
+async function makeStickerFrom(source) {
+  let data = null;
+  try {
+    await loadEditor();
+    data = await window.StickerEditor.open(source, { maxChars: MAX_STICKER_CHARS });
+  } catch {
+    alert("Stiker yasash oynasini ochib bo'lmadi. Internetni tekshirib, qayta urinib ko'ring.");
+    return;
+  }
+  if (!data) return;
+  await saveMyStickers([data, ...(await loadMyStickers())]);
+  stickerTab = 'mine';
+  if (!$('stickerPanel').classList.contains('open')) togglePanel('stickerPanel');
+  await renderStickerPanel();
+  renderPacks();
+  notice("✓ Stiker «Mening stikerlarim»ga qo'shildi");
+}
 
 // ---------- Galereyadan rasm va video ----------
 // Rasm: 1280px gacha kichraytiriladi (webp yoki jpeg)
@@ -2574,6 +3050,7 @@ function closeSetView() {
 
 async function openSetView(m) {
   let set = m.kind === 'pack' ? m.pack : null;
+  if (set?.lib) set = library.find((p) => p.id === set.id) || set;
   if (!set && m.packRef && m.packRef.id.startsWith('lib:')) set = library.find((p) => p.id === m.packRef.id);
   if (!set && m.packRef) {
     const res = await emitAsync('get_pack', { id: m.packRef.id });
@@ -2609,6 +3086,8 @@ async function openSetView(m) {
     if (m.from !== me) refreshPackBtn(add, set);
   }
   $('setReply').onclick = () => { closeSetView(); startReply(m); };
+  $('setShare').hidden = single;
+  $('setShare').onclick = () => { closeSetView(); shareSetTo(set); };
   $('setBox').style.display = 'flex';
 }
 $('setClose').onclick = closeSetView;
@@ -2693,7 +3172,26 @@ function packCardEl(m) {
   grid.className = 'pack-preview';
   p.stickers.slice(0, 4).forEach((src) => grid.appendChild(stickerEl(src, 'thumb')));
   card.append(title, grid);
-  if (m.from !== me) {
+  if (p.lib) {
+    // Serverdagi to'plam: bir bosishda panelga qo'shiladi
+    const btn = document.createElement('button');
+    btn.className = 'pack-add';
+    const paint = () => {
+      const lib = library.find((x) => x.id === p.id);
+      btn.disabled = !lib || setVisible(lib);
+      btn.textContent = !lib ? (library.length ? "To'plam o'chirilgan" : "＋ To'plamni qo'shish") : btn.disabled ? "✓ To'plam sizda bor" : "＋ To'plamni qo'shish";
+    };
+    btn.onclick = async (e) => {
+      e.stopPropagation();
+      const lib = library.find((x) => x.id === p.id);
+      if (!lib) return paint();
+      await addSet(lib);
+      paint();
+      notice("✓ To'plam stikerlar paneliga qo'shildi");
+    };
+    paint();
+    card.appendChild(btn);
+  } else if (m.from !== me) {
     const btn = document.createElement('button');
     btn.className = 'pack-add';
     btn.textContent = "＋ Stikerlarimga qo'shish";
@@ -3516,7 +4014,7 @@ socket.on('connect', () => {
       });
     }
     renderSidebar();
-    loadLibrary();
+    loadLibrary(true);
     const id = currentChat;
     if (id) socket.emit('history', id, (h) => {
       if (!h.ok) return;
