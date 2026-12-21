@@ -125,7 +125,8 @@ const gone = new Map();     // hamma uchun o'chirilgan xabar id -> vaqt (tiklani
 // Almashinadigan fon rasmlari: '<chatId>/<id>' -> { chatId, id, image }. Ro'yxat (tartib) chatning o'zida: c.wp = [{ id, by, at }]
 const wpImages = new Map();
 
-const GENERAL_ID = 'general';
+// Avval hamma avtomatik qo'shiladigan "Umumiy" chat bor edi; u olib tashlandi
+const OLD_GENERAL_ID = 'general';
 const MAX_MESSAGES = 1000;
 const MAX_IMAGE_CHARS = 700000;
 const MAX_PHOTO_CHARS = 3000000;
@@ -209,9 +210,9 @@ async function load() {
     u.lastSeen = Math.max(u.lastSeen || 0, m.time);
     users.set(m.from, u);
   }
-  if (!chats.has(GENERAL_ID)) {
-    chats.set(GENERAL_ID, { id: GENERAL_ID, type: 'group', name: 'Umumiy', members: new Set(), messages: [] });
-  }
+  // Eski "Umumiy" chat, uning xabarlari va fon rasmlari o'chiriladi (keyingi saqlashda bazadan ham)
+  if (chats.delete(OLD_GENERAL_ID)) console.log('"Umumiy" chat o\'chirildi');
+  for (const [k, w] of wpImages) if (w.chatId === OLD_GENERAL_ID) wpImages.delete(k);
   refreshLibPaths();
   scheduleSave();
 }
@@ -293,10 +294,10 @@ function pruneOldMessages() {
 setInterval(pruneOldMessages, 10 * 60 * 1000).unref();
 
 const directId = (a, b) => 'd:' + [a, b].sort().join('|');
-const isMember = (c, name) => c.id === GENERAL_ID || c.members.has(name);
+const isMember = (c, name) => c.members.has(name);
 const avaUrl = (u) => (u?.avatar ? `/lib/_ava/${encodeURIComponent(u.name)}?v=${u.av || 1}` : null);
 const groupAvaUrl = (c) => (c.avatar ? `/lib/_gava/${encodeURIComponent(c.id)}?v=${c.av || 1}` : null);
-const summary = (c) => ({ id: c.id, type: c.type, name: c.name, members: c.id === GENERAL_ID ? [] : [...c.members], bgv: c.bgv || 0,
+const summary = (c) => ({ id: c.id, type: c.type, name: c.name, members: [...c.members], bgv: c.bgv || 0,
   avatar: groupAvaUrl(c), av: c.av || 0, pinned: c.pinned || null, wp: (c.wp || []).map((w) => w.id) });
 // Ro'yxat uchun: oxirgi xabar va shu odam o'qimagan xabarlar soni
 // "Faqat o'zim uchun" o'chirilgan xabarlar shu odamga ko'rinmaydi
@@ -314,7 +315,7 @@ const summaryFor = (c, name) => {
 const publicUsers = () => [...users.values()].map((u) => ({
   name: u.name, online: [...(devices.get(u.name)?.values() || [])].some(Boolean), lastSeen: u.lastSeen || null, avatar: avaUrl(u),
 }));
-const recipientsOf = (c) => (c.id === GENERAL_ID ? [...users.keys()] : [...c.members]);
+const recipientsOf = (c) => [...c.members];
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👏', '🙏'];
 const MAX_AVATAR_CHARS = 200000;
 const CHAT_BGS = ['std', 'tong', 'oqshom', 'bog', 'img', 'album'];
@@ -710,7 +711,7 @@ io.on('connection', (socket) => {
     if (c.messages.length > MAX_MESSAGES) c.messages.shift();
     scheduleSave();
 
-    const recipients = c.id === GENERAL_ID ? [...users.keys()] : [...c.members];
+    const recipients = [...c.members];
     emitTo(recipients, 'message', { chatId: c.id, msg });
     ack({ ok: true });
   });
@@ -749,7 +750,7 @@ io.on('connection', (socket) => {
     const c = chats.get(chatId);
     const now = Date.now();
     if (!me || !c || !isMember(c, me) || !msg || !MSG_ID_RE.test(msg.id) || gone.has(msg.id) || !validName(msg.from)
-      || (c.id !== GENERAL_ID && !c.members.has(msg.from))
+      || !c.members.has(msg.from)
       || !(msg.time > now - MESSAGE_TTL_MS && msg.time < now + 60000)
       || c.messages.some((x) => x.id === msg.id || (msg.cid && x.cid === msg.cid && x.from === msg.from))) return ack({ ok: false });
     const content = buildContent(msg, true);
@@ -790,7 +791,7 @@ io.on('connection', (socket) => {
     }
     if (ids.length === 0) return;
     scheduleSave();
-    const recipients = c.id === GENERAL_ID ? [...users.keys()] : [...c.members];
+    const recipients = [...c.members];
     emitTo(recipients, 'messages_read', { chatId: c.id, reader: me, ids });
   });
 
@@ -909,7 +910,7 @@ io.on('connection', (socket) => {
       if (x.reply && x.reply.id === msg.id) x.reply.preview = previewOf(msg);
     }
     scheduleSave();
-    const recipients = c.id === GENERAL_ID ? [...users.keys()] : [...c.members];
+    const recipients = [...c.members];
     emitTo(recipients, 'message_edited', { chatId: c.id, id: msg.id, text: newText });
     if (c.pinned?.id === msg.id) setPinned(c, { ...c.pinned, preview: previewOf(msg) });
     ack({ ok: true });
