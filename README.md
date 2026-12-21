@@ -23,7 +23,7 @@ Bu bepul tunnel manzili har safar o'zgaradi. Doimiy manzil uchun xosting (Render
 ## Funksiyalar
 - Ism va shaxsiy PIN bilan kirish, onlayn/oflayn holati (pastda "Shaxsiy PIN" bo'limi)
 - Xabarni mahkamlash: xabarni bosib turing → "📌 Mahkamlash". Xabar chat tepasida turadi, bossa o'sha xabarga o'tadi, ✕ olib tashlaydi. Chatdagi istalgan a'zo mahkamlaydi; bir chatda bitta. Mahkamlangan xabar 24 soatdan keyin ham o'chmaydi
-- Shaxsiy chat, guruh, "Umumiy" chat
+- Shaxsiy chat va guruh
 - Matn (ko'p qatorli: Shift+Enter), javob (reply), tahrirlash, o'qildi belgisi (✓ / ✓✓)
 - Emoji; stikerlar: rasm, animatsiyali `.tgs`, video `.webm`; tayyor to'plamlar; o'z guruhlarim; stikerni bosganda to'plam ochiladi
 - Ovozli xabar, dumaloq video xabar, galereyadan rasm va video (video 480px gacha kichraytiriladi, 60 soniya)
