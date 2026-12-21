@@ -26,6 +26,8 @@ function bigStrings(obj, path = [], out = []) {
   }
   return out;
 }
+// Obyektda katta matn bormi (o'zi yoki bazada turgani)
+const hasBig = (o) => bigStrings(o).length > 0;
 const sigJson = (obj) => JSON.stringify(obj, (k, v) => (typeof v === 'string' && v.length > BIG && !isPlaceholder(v) ? sigOf(v) : v));
 function setAt(obj, path, value) {
   let o = obj;
@@ -113,6 +115,8 @@ function pgStore(urlList, opts = {}) {
   async function init() {
     await main.pool.query(`CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)`);
     for (const q of TABLES) await main.pool.query(q);
+    // Xabar kaliti vaqt bo'yicha tartiblanadi ('m:<chat>:<vaqt36><tasodifiy>'): eski xabarlarni bo'lib-bo'lib o'qish uchun
+    await main.pool.query('CREATE INDEX IF NOT EXISTS kv_key_c ON kv (key COLLATE "C")');
     main.ready = true;
     await refreshSize(main).catch(() => {});
     // Qo'shimcha baza ulanmasa ham server ishga tushadi; u bir daqiqadan keyin qayta uriniladi
@@ -122,21 +126,80 @@ function pgStore(urlList, opts = {}) {
     retryExtras();
   }
 
-  // Hamma yozuvlar (katta matnlar o'rnida belgi bilan)
-  async function load() {
-    const { rows } = await main.pool.query('SELECT key, value FROM kv');
+  // Bazadan o'qilgan qatorni "saqlangan" deb belgilaydi va obyektini qaytaradi
+  function adopt(r) {
+    try {
+      const obj = JSON.parse(r.value);
+      saved.set(r.key, r.value);
+      const paths = new Map();
+      for (const [p, s] of bigStrings(obj)) paths.set(JSON.stringify(p), s);
+      if (paths.size) blobSigs.set(r.key, paths);
+      return obj;
+    } catch { return null; /* buzilgan yozuv o'tkazib yuboriladi */ }
+  }
+  // Hamma yozuvlar (katta matnlar o'rnida belgi bilan). Xabarlardan har chatning oxirgi `hot` tasi o'qiladi:
+  // tarix yillab o'ssa ham server tez uyg'onadi va bepul tarifdagi trafik tejaladi. Eskilari — loadOlder.
+  async function load({ hot = 200 } = {}) {
     const out = new Map();
-    for (const r of rows) {
-      try {
-        const obj = JSON.parse(r.value);
-        out.set(r.key, obj);
-        saved.set(r.key, r.value);
-        const paths = new Map();
-        for (const [p, s] of bigStrings(obj)) paths.set(JSON.stringify(p), s);
-        if (paths.size) blobSigs.set(r.key, paths);
-      } catch { /* buzilgan yozuv o'tkazib yuboriladi */ }
-    }
+    const { rows } = await main.pool.query("SELECT key, value FROM kv WHERE key NOT LIKE 'm:%'");
+    const { rows: msgs } = await main.pool.query(`SELECT kv.key, kv.value FROM kv JOIN (
+        SELECT key, row_number() OVER (PARTITION BY left(key, length(key) - length(substring(key from '[^:]+$')))
+          ORDER BY key COLLATE "C" DESC) AS n FROM kv WHERE key LIKE 'm:%') t ON t.key = kv.key
+      WHERE t.n <= $1`, [hot]);
+    for (const r of [...rows, ...msgs]) { const obj = adopt(r); if (obj) out.set(r.key, obj); }
     return out;
+  }
+
+  // ---- Eski xabarlar (xotirada yo'q, faqat bazada) ----
+  // Chat ismida ':' bo'lishi mumkin, shuning uchun boshlanishi o'xshash boshqa chat xabari ajratib tashlanadi
+  const RANGE = `key COLLATE "C" >= $1 AND key COLLATE "C" < $2 AND position(':' in substr(key, $3::int)) = 0`;
+  const range = (chatId, from, before) => [`m:${chatId}:${from || ''}`, `m:${chatId}:${before || '~'}`, [...`m:${chatId}:`].length + 1];
+  // before dan eski xabarlarni o'qiydi (yangisidan boshlab, limit tagacha; from bo'lsa — shu id gacha).
+  // onRows(xabarlar, oxirigacha) darhol chaqiriladi: yozuv "saqlangan" deb belgilanishi va xotiraga qo'shilishi orasida
+  // saqlash ishga tushib, uni "o'chirilgan" deb o'ylab qolmasin.
+  async function loadOlder(chatId, { before, from = null, limit = 300 }, onRows) {
+    const { rows } = await main.pool.query(`SELECT key, value FROM kv WHERE ${RANGE} ORDER BY key COLLATE "C" DESC LIMIT $4`,
+      [...range(chatId, from, before), limit]);
+    const list = [];
+    for (const r of rows) { if (saved.has(r.key)) continue; const obj = adopt(r); if (obj) list.push(obj); }
+    onRows(list, rows.length < limit, rows.length ? rows[rows.length - 1].key.slice(`m:${chatId}:`.length) : null);
+  }
+  // Matn bo'yicha qidirish: chatsList = [[chatId, before], ...]. Topilgan xabarlar (yangisidan boshlab)
+  async function searchOlder(chatsList, q, limit = 200) {
+    const like = `%${JSON.stringify(q).slice(1, -1).replace(/[!%_]/g, '!$&')}%`;
+    const rs = chatsList.map(([id, before]) => range(id, null, before));
+    const { rows } = await main.pool.query(`SELECT value FROM kv JOIN unnest($1::text[], $2::text[], $3::int[]) AS c(lo, hi, len)
+        ON key COLLATE "C" >= c.lo AND key COLLATE "C" < c.hi AND position(':' in substr(key, c.len)) = 0
+      WHERE substring(value from '"text":"((?:[^"\\\\]|\\\\.)*)"') ILIKE $4 ESCAPE '!'
+      ORDER BY substring(key from '[^:]+$') COLLATE "C" DESC LIMIT $5`,
+    [rs.map((x) => x[0]), rs.map((x) => x[1]), rs.map((x) => x[2]), like, limit]);
+    return rows.map((r) => { try { return JSON.parse(r.value); } catch { return null; } }).filter(Boolean);
+  }
+  async function dropKeys(keys) {
+    for (let i = 0; i < keys.length; i += 500) {
+      const part = keys.slice(i, i + 500);
+      await main.pool.query('DELETE FROM kv WHERE key = ANY($1)', [part]);
+      await main.pool.query('DELETE FROM blobs WHERE rec = ANY($1)', [part]);
+      for (const key of part) {
+        for (const d of dbsOfRec(key)) d.pool.query('DELETE FROM blobs WHERE rec = $1', [key]).catch(() => {});
+        where.delete(key);
+      }
+    }
+    return keys.length;
+  }
+  // Chatning before dan eski, xotirada yo'q xabarlarini o'chiradi (chat tozalanganda)
+  async function dropOlder(chatId, before, keepId = null) {
+    const { rows } = await main.pool.query(`SELECT key FROM kv WHERE ${RANGE}`, range(chatId, null, before));
+    return dropKeys(rows.map((r) => r.key).filter((k) => !saved.has(k) && k !== `m:${chatId}:${keepId}`));
+  }
+  // before dan eski media xabarlarni (rasm, video, ovoz va o'z ichida katta fayli borlarini) o'chiradi.
+  // keep(kalit) — qoladiganlari; xotiradagilarini server o'zi o'chiradi.
+  async function dropOldMedia(before, keep) {
+    const { rows } = await main.pool.query(`SELECT key FROM kv WHERE key LIKE 'm:%' AND substring(key from '[^:]+$') COLLATE "C" < $1
+      AND (value ~ '"kind":"(photo|video|voice|vnote)"' OR EXISTS (SELECT 1 FROM blobs b WHERE b.rec = kv.key))`, [before]);
+    const keys = new Set(rows.map((r) => r.key));
+    for (const k of where.keys()) if (k.startsWith('m:') && k.slice(k.lastIndexOf(':') + 1) < before) keys.add(k);
+    return dropKeys([...keys].filter((k) => !saved.has(k) && !keep(k)));
   }
 
   // Fayl qaysi bazaga yozilishi kerak: avval o'zi turgan joy (sig'sa), keyin tartib bo'yicha birinchi bo'sh baza
@@ -196,13 +259,15 @@ function pgStore(urlList, opts = {}) {
     return forMain;
   }
 
-  // records: Map(kalit -> { obj, grp }) — hozirgi to'liq holat
+  // records: Map(kalit -> { obj, grp, evict }) — hozirgi to'liq holat.
+  // evict: saqlangach, obyektdagi katta matnlar xotiradan olinadi (o'rnida belgi qoladi), kerak bo'lsa getRec bilan o'qiladi
   async function save(records) {
-    const kvUp = [], blobUp = [], blobDel = [], gone = [];
-    for (const [key, { obj, grp }] of records) {
+    const kvUp = [], blobUp = [], blobDel = [], gone = [], evictList = [];
+    for (const [key, { obj, grp, evict }] of records) {
       const json = sigJson(obj);
       if (saved.get(key) === json) continue;
       kvUp.push([key, json]);
+      if (evict) evictList.push(obj);
       const before = blobSigs.get(key) || new Map();
       const now = new Map();
       for (const [p, s] of bigStrings(obj)) {
@@ -282,6 +347,16 @@ function pgStore(urlList, opts = {}) {
       for (const d of dbsOfRec(key)) d.pool.query('DELETE FROM blobs WHERE rec = $1', [key]).catch(() => {});
       where.delete(key);
     }
+    for (const obj of evictList) for (const [p, s] of bigStrings(obj)) if (!isPlaceholder(s)) setAt(obj, p, sigOf(s));
+  }
+
+  // Bitta yozuvning hamma katta matnlari: Map(yo'l(JSON) -> matn)
+  async function getRec(rec) {
+    const list = [main, ...dbsOfRec(rec)];
+    const out = new Map();
+    const results = await Promise.all(list.map((d) => d.pool.query('SELECT path, value FROM blobs WHERE rec = $1', [rec])));
+    results.forEach(({ rows }, i) => { for (const r of rows) if (locOf(rec, r.path) === list[i]) out.set(r.path, r.value); });
+    return out;
   }
 
   // Guruhdagi katta matnlarni xotiraga qaytaradi. resolve(kalit) -> xotiradagi obyekt
@@ -347,7 +422,7 @@ function pgStore(urlList, opts = {}) {
     };
   }
 
-  return { kind: 'postgres', count: dbs.length, init, load, save, hydrate, getBlob, putBlob, putBlobs, delBlobs, dropChat, usage,
+  return { kind: 'postgres', count: dbs.length, init, load, loadOlder, searchOlder, dropOlder, dropOldMedia, save, hydrate, getRec, getBlob, putBlob, putBlobs, delBlobs, dropChat, usage,
     end: () => Promise.all(dbs.map((d) => d.pool.end())) };
 }
 
@@ -374,6 +449,7 @@ function fileStore(file) {
       await pending;
     },
     async hydrate() {},
+    async getRec() { return new Map(); },
     async getBlob() { return null; },
     async putBlob() {},
     async putBlobs() {},
@@ -386,4 +462,4 @@ function fileStore(file) {
   };
 }
 
-module.exports = { pgStore, fileStore, isPlaceholder, hasPlaceholder, sigOf };
+module.exports = { pgStore, fileStore, isPlaceholder, hasPlaceholder, hasBig, setAt, sigOf, BIG };
