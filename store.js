@@ -144,6 +144,12 @@ function pgStore(url) {
     await pool.query(`INSERT INTO blobs (rec, path, grp, value) VALUES ($1, $2, $1, $3)
       ON CONFLICT (rec, path) DO UPDATE SET value = EXCLUDED.value`, [rec, JSON.stringify(path), value]);
   }
+  // Ko'p katta matnni bitta so'rovda yozadi: rows = [[rec, path, value], ...]
+  async function putBlobs(rows) {
+    if (!rows.length) return;
+    await pool.query(`INSERT INTO blobs (rec, path, grp, value) SELECT r, p, r, v FROM unnest($1::text[], $2::text[], $3::text[]) AS t(r, p, v)
+      ON CONFLICT (rec, path) DO UPDATE SET value = EXCLUDED.value`, [rows.map((x) => x[0]), rows.map((x) => JSON.stringify(x[1])), rows.map((x) => x[2])]);
+  }
   async function delBlobs(rec) { await pool.query('DELETE FROM blobs WHERE rec = $1', [rec]); }
 
   // Baza qancha joy egallagani (baytda): jami va fon rasmlari
@@ -153,7 +159,7 @@ function pgStore(url) {
     return { total: Number(rows[0].total), wp: Number(rows[0].wp) };
   }
 
-  return { kind: 'postgres', init, load, save, hydrate, getBlob, putBlob, delBlobs, usage, end: () => pool.end() };
+  return { kind: 'postgres', init, load, save, hydrate, getBlob, putBlob, putBlobs, delBlobs, usage, end: () => pool.end() };
 }
 
 // ---------- Fayl (DATABASE_URL yo'q bo'lsa) ----------
@@ -181,6 +187,7 @@ function fileStore(file) {
     async hydrate() {},
     async getBlob() { return null; },
     async putBlob() {},
+    async putBlobs() {},
     async delBlobs() {},
     async usage() {
       try { return { total: fs.statSync(file).size, wp: null }; } catch { return { total: 0, wp: null }; }
