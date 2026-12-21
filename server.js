@@ -392,7 +392,7 @@ const publicUsers = () => [...users.values()].map((u) => ({
 const recipientsOf = (c) => [...c.members];
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👏', '🙏'];
 const MAX_AVATAR_CHARS = 200000;
-const CHAT_BGS = ['std', 'tong', 'oqshom', 'bog', 'img', 'album', 'stk'];
+const CHAT_BGS = ['std', 'tong', 'oqshom', 'bog', 'img', 'album', 'stk', 'stkset'];
 const MAX_GIF_CHARS = 4200000; // GIF fon ~3 MB gacha (baza joyi cheklangan)
 const BG_IMAGE_RE = /^data:image\/(webp|jpeg|png|gif);base64,/;
 const okBgImage = (v, max) => typeof v === 'string' && v.length <= (v.startsWith('data:image/gif') ? Math.min(max, MAX_GIF_CHARS) : max) && BG_IMAGE_RE.test(v);
@@ -1207,6 +1207,11 @@ io.on('connection', (socket) => {
       const ok = typeof s === 'string' && ((LIB_FILE_RE.test(s) && libPaths.has(s)) || (s.length <= MAX_IMAGE_CHARS && STICKER_RE.test(s)));
       if (!ok) return ack({ ok: false, error: "Bu stikerni fon qilib bo'lmaydi" });
       clean.sticker = s;
+    }
+    if (bg.id === 'stkset') { // tanlangan to'plam stikerlari fonda navbat bilan (har daqiqada) almashadi
+      const set = typeof bg.set === 'string' && allSets().find((x) => x.id === bg.set);
+      if (!set || !set.stickers.length) return ack({ ok: false, error: "To'plam topilmadi" });
+      clean.set = set.id;
     }
     c.bg = clean;
     c.bgv = Date.now();

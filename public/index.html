@@ -445,6 +445,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
         <input id="stkSearch" type="search" placeholder="Emoji yoki so'z: 😂, kulgi, salom" aria-label="Stiker qidirish" hidden>
         <span id="tabTitle" class="tab-title"></span>
         <button id="pickBtn" class="gray">☑ Tanlash</button>
+        <button id="bgSetBtn" class="gray" title="Shu to'plam stikerlari fonda har daqiqada almashadi">🖼 Fon</button>
         <button id="delSetBtn" class="gray">🗑 To'plam</button>
         <button id="pickAll" class="gray" hidden>Hammasi</button>
         <button id="pickDel" class="red" hidden>🗑 O'chirish</button>
@@ -852,6 +853,7 @@ function loadLibrary(pull = false) {
     library = sets || [];
     if (library.some((s) => s.id === wantedSet)) { stickerTab = wantedSet; wantedSet = null; }
     renderStickerPanel();
+    if (currentChat && currentBg().id === 'stkset') paintBg();
     if (pull) pullSync();
   });
 }
@@ -2216,6 +2218,7 @@ function paintHead(title, count, set) {
   $('tabTitle').textContent = picking ? `${picking.size} ta belgilandi` : `${title} · ${count} ta`;
   $('pickBtn').hidden = !!picking || count === 0;
   $('delSetBtn').hidden = !!picking || !set;
+  $('bgSetBtn').hidden = !!picking || !set || !currentChat;
   for (const id of ['pickAll', 'pickDel', 'pickCancel']) $(id).hidden = !picking;
   $('pickDel').disabled = !picking || picking.size === 0;
 }
@@ -3921,13 +3924,22 @@ const WP_MS = 10 * 60 * 1000;
 const wpIds = (chatId) => chatOf(chatId)?.wp || [];
 const wpUrl = (chatId, id) => `/lib/_wp/${encodeURIComponent(chatId)}/${id}`;
 const wpIndex = (n, at = Date.now()) => Math.floor(at / WP_MS) % n;
+// To'plam foni: stikerlar navbat bilan har daqiqada (soatdan hisoblanadi — hammada bir xil stiker)
+const STK_MS = 60 * 1000;
+function setSticker(setId, at = Date.now()) {
+  const set = library.find((x) => x.id === setId);
+  const list = set ? set.stickers : [];
+  return list.length ? list[Math.floor(at / STK_MS) % list.length] : null;
+}
 function currentBg() {
   const sh = sharedOf(currentChat);
   if (sh?.id === 'album') {
     const ids = wpIds(currentChat);
     return { id: 'album', dim: sh.dim, url: ids.length ? wpUrl(currentChat, ids[wpIndex(ids.length)]) : null, shared: true };
   }
+  if (sh?.id === 'stkset') return { id: 'stkset', dim: sh.dim, set: sh.set, sticker: setSticker(sh.set), shared: true };
   if (sh) return { id: sh.id, dim: sh.dim, url: sh.image || null, sticker: sh.sticker || null, shared: true };
+  if (chatBg.id === 'stkset') return { id: 'stkset', dim: chatBg.dim, set: chatBg.set, sticker: setSticker(chatBg.set), shared: false };
   return { id: chatBg.id, dim: chatBg.dim, url: bgUrl, sticker: chatBg.sticker || null, shared: false };
 }
 function applyBg() {
@@ -3964,7 +3976,7 @@ function placeFx() {
 }
 new ResizeObserver(() => { if (!$('bgFx').hidden) placeFx(); }).observe($('messages'));
 function paintFx(v) {
-  const fx = $('bgFx'), on = v.id === 'stk' && !!v.sticker && !!currentChat;
+  const fx = $('bgFx'), on = (v.id === 'stk' || v.id === 'stkset') && !!v.sticker && !!currentChat;
   $('messages').classList.toggle('fx', on);
   fx.hidden = !on;
   if (!on) {
@@ -3980,6 +3992,10 @@ function paintFx(v) {
   sweepAnims();
   fxSrc = v.sticker;
   fx.appendChild(stickerEl(v.sticker, 'fx-stk'));
+  if (v.id === 'stkset') { // keyingi stiker oldindan yuklab qo'yiladi
+    const next = setSticker(v.set, Date.now() + STK_MS);
+    if (next && next !== v.sticker) (next.endsWith('.tgs') ? tgsJson(next) : fetch(next)).catch(() => {});
+  }
 }
 // Chat ochilganda uning foni olinadi (o'zgarmagan bo'lsa — brauzerdagi nusxadan)
 async function loadChatBg(c) {
@@ -4018,16 +4034,23 @@ socket.on('chat_wp', ({ chatId, wp, by }) => {
   if (by !== me && sharedOf(chatId)?.id === 'album') notice(`🖼 ${by} fon rasmlarini o'zgartirdi`);
 });
 // Vaqt o'tib, navbatdagi rasm kelganda fon almashadi
-const wpTick = () => { if (currentChat && currentBg().id === 'album' && currentBg().url !== painted) { paintBg(); if ($('setupBox').style.display === 'flex') renderSetup(); } };
-setInterval(wpTick, 15000);
+const wpTick = () => {
+  if (!currentChat) return;
+  const v = currentBg();
+  const due = (v.id === 'album' && v.url !== painted) || (v.id === 'stkset' && v.sticker !== fxSrc);
+  if (due) { paintBg(); if ($('setupBox').style.display === 'flex') renderSetup(); }
+};
+setInterval(wpTick, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) wpTick(); });
 // O'zgarish: chat ochiq bo'lsa — chat foniga (ikkala tomonga), aks holda shaxsiy fonga
 async function saveBg(change) {
   if (currentChat) {
     const cur = currentBg();
-    const next = { id: cur.id, dim: cur.dim, image: cur.id === 'img' ? cur.url : undefined, sticker: cur.id === 'stk' ? cur.sticker : undefined, ...change };
+    const next = { id: cur.id, dim: cur.dim, image: cur.id === 'img' ? cur.url : undefined, sticker: cur.id === 'stk' ? cur.sticker : undefined, set: cur.id === 'stkset' ? cur.set : undefined, ...change };
     if (next.id !== 'img') delete next.image;
     if (next.id !== 'stk') delete next.sticker;
+    if (next.id !== 'stkset') delete next.set;
+    if (next.id === 'stkset' && !next.set) return false;
     if (next.id === 'img' && !next.image) return false;
     if (next.id === 'stk' && !next.sticker) return false;
     const res = await emitAsync('set_chat_bg', { chatId: currentChat, bg: next });
@@ -4078,14 +4101,14 @@ function renderSetup() {
   stk.title = 'Stiker fon';
   stk.style.backgroundColor = 'var(--panel2)';
   stk.style.fontSize = '22px';
-  if (v.id === 'stk' && v.sticker) stk.appendChild(stickerEl(v.sticker, 'thumb'));
+  if ((v.id === 'stk' || v.id === 'stkset') && v.sticker) stk.appendChild(stickerEl(v.sticker, 'thumb'));
   else stk.textContent = '🎞';
-  stk.classList.toggle('on', v.id === 'stk');
+  stk.classList.toggle('on', v.id === 'stk' || v.id === 'stkset');
   stk.onclick = () => {
-    if (!currentChat) return alert("Avval chatni oching, keyin stikerlar panelidan stikerni bosib turing va «🖼 Fonga qo'yish» ni tanlang.");
+    if (!currentChat) return alert("Avval chatni oching. Keyin stikerlar panelida to'plamni ochib «🖼 Fon» ni bosing (stikerlari har daqiqada almashadi) yoki bitta stikerni bosib turib «🖼 Fonga qo'yish» ni tanlang.");
     $('setupBox').style.display = 'none';
     if (!$('stickerPanel').classList.contains('open')) $('stickerBtn')?.click();
-    notice("Stikerni bosib turing va «🖼 Fonga qo'yish» ni tanlang");
+    notice("To'plamni ochib «🖼 Fon» ni bosing yoki stikerni bosib turing");
   };
   list.appendChild(stk);
   $('wpBox').hidden = !c;
@@ -4150,6 +4173,12 @@ $('bgFile').onchange = async () => {
 };
 const GIF_BIG = "GIF juda katta. Fon uchun 3 MB gacha bo'lgan GIF tanlang";
 $('wpAdd').onclick = () => $('wpFile').click();
+// Ochiq to'plamni fonga: stikerlari navbat bilan har daqiqada almashadi
+$('bgSetBtn').onclick = async () => {
+  const set = library.find((p) => p.id === stickerTab);
+  if (!set || !currentChat) return;
+  if (await saveBg({ id: 'stkset', set: set.id })) notice(`🖼 «${set.name}» fonga qo'yildi: stikerlari har daqiqada almashadi`);
+};
 $('wpFile').onchange = async () => {
   const files = [...$('wpFile').files];
   $('wpFile').value = '';
