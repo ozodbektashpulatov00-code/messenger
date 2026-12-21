@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const http = require('http');
 const express = require('express');
 const { Server } = require('socket.io');
-const { pgStore, fileStore, isPlaceholder, hasPlaceholder, sigOf } = require('./store');
+const { pgStore, fileStore, isPlaceholder, hasPlaceholder, hasBig, setAt, sigOf, BIG } = require('./store');
 const webpush = require('web-push');
 
 const PORT = process.env.PORT || 3000;
@@ -94,6 +94,45 @@ app.get('/lib/_wp/:chatId/:id', async (req, res) => {
     res.sendStatus(503);
   }
 });
+// Xabardagi rasm, video va ovoz: chat ochilganda faqat manzili yuboriladi, faylning o'zini telefon bir marta yuklaydi.
+// Manzildagi k — imzo: uni faqat chat a'zolari oladi.
+app.get('/lib/_m/:chatId/:id', async (req, res) => {
+  const { chatId, id } = req.params;
+  if (req.query.k !== mediaKey(chatId, id)) return res.sendStatus(403);
+  const c = chats.get(chatId);
+  if (!c || !MSG_ID_RE.test(id) || gone.has(id) || idTime(id) <= (c.clearedAll || 0)) return res.sendStatus(404);
+  const m = c.messages.find((x) => x.id === id);
+  let data = m && m[MEDIA_FIELD[m.kind]];
+  if (!data || isPlaceholder(data)) {
+    try {
+      data = [...(await recBlobs(`m:${chatId}:${id}`)).values()][0];
+    } catch (err) {
+      console.error("Xabar faylini bazadan olib bo'lmadi:", err.message);
+      return res.sendStatus(503);
+    }
+  }
+  sendMedia(req, res, data);
+});
+// Faylni qismlab ham beradi (Range): iPhone va video ichida oldinga surish shuni talab qiladi
+function sendMedia(req, res, data) {
+  const m = /^data:((?:image|audio|video)\/[\w.+-]+)((?:;\s*[\w-]+=[\w.,"' +-]+)*);base64,/.exec(String(data || '').slice(0, 300));
+  if (!m) return res.sendStatus(404);
+  if (/svg|xml/i.test(m[1])) return res.sendStatus(404);
+  const buf = Buffer.from(data.slice(m[0].length), 'base64');
+  res.setHeader('Content-Type', m[1] + m[2]);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+  res.setHeader('Accept-Ranges', 'bytes');
+  const range = req.headers.range ? req.range(buf.length, { combine: true }) : null;
+  if (range === -1) { res.setHeader('Content-Range', `bytes */${buf.length}`); return res.sendStatus(416); }
+  if (Array.isArray(range) && range.type === 'bytes' && range.length === 1) {
+    const { start, end } = range[0];
+    res.status(206).setHeader('Content-Range', `bytes ${start}-${end}/${buf.length}`);
+    return res.end(buf.subarray(start, end + 1));
+  }
+  res.setHeader('Content-Length', buf.length);
+  res.end(buf);
+}
 app.use('/lib', express.static(LIB_DIR, { maxAge: '30d', setHeaders: (res) => res.setHeader('Cache-Control', 'private, max-age=2592000') }));
 // Foydalanuvchi yuklagan stiker fayli diskda yo'q bo'lsa (server qayta ishga tushgan), bazadan olinadi
 app.get('/lib/:dir/:file', async (req, res) => {
@@ -165,7 +204,9 @@ const wpImages = new Map();
 
 // Avval hamma avtomatik qo'shiladigan "Umumiy" chat bor edi; u olib tashlandi
 const OLD_GENERAL_ID = 'general';
-const MAX_MESSAGES = 1000;
+const SYNC_IDS = 1000;        // telefon solishtirish uchun yuboradigan xabarlar soni (har chatdan)
+const FILE_MAX = 5000;        // faqat bazasiz (data.json) rejimda: chatdagi eng ko'p xabar
+const HOT_MESSAGES = 200;     // server ishga tushganda har chatdan o'qiladigan oxirgi xabarlar; eskisi so'ralganda o'qiladi
 const MAX_IMAGE_CHARS = 700000;
 const MAX_PHOTO_CHARS = 3000000;
 const MAX_PACK_STICKERS = 120;
@@ -174,7 +215,7 @@ const MAX_PACK_CHARS = 9000000;
 const STICKER_RE = /^data:(image\/(png|webp|gif|jpeg)|application\/x-tgsticker|video\/webm);base64,/;
 const MAX_SET_STICKERS = 120; // bitta to'plamda (Telegram'dagi kabi)
 
-// Stiker to'plamlari: stikerni bosganda butun to'plam ko'rinishi uchun (24 soat saqlanadi)
+// Stiker to'plamlari: stikerni bosganda butun to'plam ko'rinishi uchun (oxirgi ishlatilganidan 30 kun saqlanadi)
 const PACKS_FILE = DATA_FILE.replace(/\.json$/, '') + '-packs.json';
 const packStore = new Map(); // id -> { id, name, stickers, owner, sig, at }
 const savePackStore = () => scheduleSave();
@@ -238,10 +279,10 @@ function snapshot() {
   for (const c of chats.values()) {
     const { messages, members, ...meta } = c;
     r.set('c:' + c.id, { obj: { ...meta, members: [...members] } });
-    for (const m of messages) r.set(`m:${c.id}:${m.id}`, { obj: m, grp: 'chat:' + c.id });
+    for (const m of messages) r.set(`m:${c.id}:${m.id}`, { obj: m, grp: 'chat:' + c.id, evict: true });
   }
   for (const u of users.values()) r.set('u:' + u.name, { obj: u });
-  for (const p of packStore.values()) r.set('p:' + p.id, { obj: p });
+  for (const p of packStore.values()) r.set('p:' + p.id, { obj: p, evict: true });
   for (const w of wpImages.values()) r.set(`w:${w.chatId}:${w.id}`, { obj: w, grp: `w:${w.chatId}:${w.id}` });
   r.set('sets', { obj: userSets });
   for (const [name, st] of stickerState) r.set('s:' + name, { obj: { ...st, name } });
@@ -262,7 +303,7 @@ async function load() {
   for (let i = 1; ; i++) {
     try {
       await store.init();
-      recs = await store.load();
+      recs = await store.load({ hot: HOT_MESSAGES });
       break;
     } catch (err) {
       console.error(`Bazaga ulanib bo'lmadi (${i}-urinish):`, err.message);
@@ -285,6 +326,10 @@ async function load() {
     else if (k === 'push' && v && typeof v === 'object') pushState = { pub: v.pub || null, priv: v.priv || null, subs: v.subs || {} };
   }
   for (const m of msgs.sort((a, b) => a.time - b.time)) chats.get(m.chatId)?.messages.push(m);
+  if (store.kind === 'postgres') for (const c of chats.values()) {
+    if (c.messages.length < HOT_MESSAGES) continue;
+    Object.assign(histOf(c), { more: true, min: c.messages.reduce((a, m) => (m.id < a ? m.id : a), c.messages[0].id) });
+  }
   if (recs.legacy) loadLegacy(recs.legacy); // fayl rejimi, eski ko'rinishdagi data.json
   else if (!recs.size && store.kind === 'postgres' && fs.existsSync(DATA_FILE)) { // baza endi ulandi: diskdagi eski ma'lumot ko'chiriladi
     try { loadLegacy(JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'))); console.log("data.json bazaga ko'chirildi"); } catch { /* buzilgan */ }
@@ -300,6 +345,7 @@ async function load() {
   for (const [k, w] of wpImages) if (w.chatId === OLD_GENERAL_ID) wpImages.delete(k);
   refreshLibPaths();
   setupPush();
+  mediaSecret = crypto.createHash('sha256').update('media:' + pushState.priv).digest();
   scheduleSave();
 }
 let saveTimer = null;
@@ -335,14 +381,8 @@ function hydrate(grp) {
     const resolve = (rec) => {
       if (rec.startsWith('c:')) return chats.get(rec.slice(2));
       if (rec.startsWith('u:')) return users.get(rec.slice(2));
-      if (rec.startsWith('p:')) return packStore.get(rec.slice(2));
       if (rec.startsWith('sd:')) return stickerData.get(rec.slice(3));
       if (rec.startsWith('w:')) { const [chatId, id] = [rec.slice(2, rec.lastIndexOf(':')), rec.slice(rec.lastIndexOf(':') + 1)]; return wpImages.get(`${chatId}/${id}`); }
-      if (rec.startsWith('m:')) {
-        const c = chats.get(grp.slice(5));
-        const id = rec.slice(rec.lastIndexOf(':') + 1);
-        return c?.messages.find((m) => m.id === id);
-      }
       return null;
     };
     hydrated.set(grp, store.hydrate(grp, resolve).catch((err) => {
@@ -352,35 +392,146 @@ function hydrate(grp) {
   }
   return hydrated.get(grp);
 }
-// Chatdagi rasm/video hali bazadan o'qilmagan bo'lsa, o'qiydi
-const loadChatMedia = (c) => (c.messages.some(hasPlaceholder) ? hydrate('chat:' + c.id) : null);
 
-// ---- 24 soatdan eski xabarlarni avtomatik o'chirish (chatlarning o'zi qoladi) ----
-const MESSAGE_TTL_MS = 24 * 60 * 60 * 1000;
+// Xabar va to'plamlardagi katta fayllar saqlangach xotirada turmaydi: so'ralganda bazadan o'qiladi.
+// Oxirgi so'ralganlari 48 MB gacha xotirada qoladi (bepul bazaning trafigi tejaladi).
+const recCache = new Map(); // yozuv -> { map, size }
+const recWaiting = new Map();
+const REC_CACHE_MAX = 48 * 1024 * 1024;
+let recCacheSize = 0;
+function dropRec(rec) {
+  const e = recCache.get(rec);
+  if (e) { recCacheSize -= e.size; recCache.delete(rec); }
+}
+function recBlobs(rec) {
+  const hit = recCache.get(rec);
+  if (hit) { recCache.delete(rec); recCache.set(rec, hit); return Promise.resolve(hit.map); }
+  if (!recWaiting.has(rec)) {
+    recWaiting.set(rec, store.getRec(rec).then((map) => {
+      const size = [...map.values()].reduce((n, v) => n + v.length, 0);
+      if (size) { dropRec(rec); recCache.set(rec, { map, size }); recCacheSize += size; }
+      for (const k of recCache.keys()) { if (recCacheSize <= REC_CACHE_MAX) break; dropRec(k); }
+      return map;
+    }).finally(() => recWaiting.delete(rec)));
+  }
+  return recWaiting.get(rec);
+}
+// Obyektning katta matnlari to'ldirilgan nusxasi (asl obyekt o'zgarmaydi)
+async function filled(rec, obj) {
+  if (!hasPlaceholder(obj)) return obj;
+  const out = structuredClone(obj);
+  try { for (const [p, v] of await recBlobs(rec)) setAt(out, JSON.parse(p), v); } catch (err) {
+    console.error("Bazadan o'qib bo'lmadi:", err.message);
+  }
+  return out;
+}
+// Xabarning telefonga boradigan ko'rinishi: rasm, video va ovoz o'rnida manzili
+const MEDIA_FIELD = { photo: 'image', video: 'video', vnote: 'video', voice: 'audio' };
+let mediaSecret = crypto.randomBytes(32);
+const mediaKey = (chatId, id) => crypto.createHmac('sha256', mediaSecret).update(`${chatId}/${id}`).digest('hex').slice(0, 24);
+function viewOf(c, m) {
+  const f = MEDIA_FIELD[m.kind];
+  if (f && typeof m[f] === 'string' && (m[f].length > BIG || isPlaceholder(m[f]))) {
+    return { ...m, [f]: `/lib/_m/${encodeURIComponent(c.id)}/${m.id}?k=${mediaKey(c.id, m.id)}` };
+  }
+  return filled(`m:${c.id}:${m.id}`, m);
+}
+
+// ---- Uzun tarix: xotirada har chatning oxirgi xabarlari turadi, eskilari kerak bo'lganda bazadan qo'shiladi ----
+// c.messages doim uzluksiz: min dan boshlab hammasi. more — bazada bundan eskisi ham bor.
+const hist = new Map(); // chatId -> { more, min, lock }
+function histOf(c) {
+  if (!hist.has(c.id)) hist.set(c.id, { more: false, min: null, lock: Promise.resolve() });
+  return hist.get(c.id);
+}
+// Xabar id'si vaqt bilan boshlanadi: 8 ta belgi — Date.now(), 36-likda
+const idTime = (id) => parseInt(String(id).slice(0, 8), 36) || 0;
+const idAt = (t) => Math.max(0, Math.floor(t)).toString(36).padStart(8, '0');
+const JUMP_MAX = 200000; // eski xabarga o'tganda bazadan bir yo'la o'qiladigan eng ko'p xabar
+const GAP_MAX = 1000;   // telefon bundan uzoqqa sakrasa, unga faqat o'sha joy atrofi beriladi (newer: pastda davomi bor)
+// Bitta chatning eski xabarlari ustidagi ishlar navbat bilan bajariladi
+function withHist(c, fn) {
+  const h = histOf(c);
+  const run = h.lock.then(() => fn(h));
+  h.lock = run.catch(() => {});
+  return run;
+}
+const extendBack = (c, { from = null, limit = 300 } = {}) => withHist(c, async (h) => {
+  if (!h.more || (from && from >= h.min)) return;
+  await store.loadOlder(c.id, { before: h.min, from, limit: from ? JUMP_MAX : limit }, (list, end, lowest) => {
+    if (lowest) h.min = lowest;
+    if (end && from) h.min = from < h.min ? from : h.min;
+    if (end && !from) h.more = false;
+    c.messages = [...list.sort((a, b) => a.time - b.time), ...c.messages];
+  });
+});
+// Xabarni topadi; xotirada bo'lmasa, tarixni o'sha joygacha bazadan o'qiydi
+async function findMsg(c, id) {
+  const find = () => c.messages.find((x) => x.id === id);
+  const m = find();
+  const h = histOf(c);
+  if (m || !h.more || typeof id !== 'string' || !MSG_ID_RE.test(id) || id >= h.min || gone.has(id)) return m;
+  try { await extendBack(c, { from: id }); } catch (err) { console.error("Eski xabarni o'qib bo'lmadi:", err.message); }
+  return find();
+}
+
+// ---- Tarix muddati: matnlar doimiy; rasm, video, ovoz (va ichida katta fayli bor xabarlar) 30 kun ----
+// Mahkamlangan xabar va "Saqlangan xabarlar" chatidagilar o'chmaydi.
+const MEDIA_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const SYNC_MS = 24 * 60 * 60 * 1000; // telefondagi nusxadan faqat oxirgi 24 soat xabarlari qaytariladi
+const isHeavy = (m) => !!MEDIA_FIELD[m.kind] || hasBig(m);
 function pruneOldMessages() {
-  const cutoff = Date.now() - MESSAGE_TTL_MS;
+  const mediaCut = Date.now() - MEDIA_TTL_MS;
+  const syncCut = Date.now() - SYNC_MS;
   let changed = false;
   for (const c of chats.values()) {
-    const kept = c.messages.filter((m) => m.time >= cutoff || m.id === c.pinned?.id); // mahkamlangan xabar qoladi
+    const kept = c.messages.filter((m) => m.id === c.pinned?.id
+      || (m.time > (c.clearedAll || 0) && (c.type === 'saved' || m.time >= mediaCut || !isHeavy(m))));
     if (kept.length !== c.messages.length) {
       c.messages = kept;
       changed = true;
     }
   }
   if (changed) scheduleSave();
-  for (const [id, at] of gone) if (at < cutoff) gone.delete(id);
+  for (const [id, at] of gone) if (at < syncCut) gone.delete(id);
   let packsChanged = false;
   for (const [id, p] of packStore) {
-    if (p.at < cutoff) {
+    if (p.at < mediaCut) {
       packStore.delete(id);
+      dropRec('p:' + id);
       packsChanged = true;
     }
   }
   if (packsChanged) savePackStore();
   pruneStickerData();
 }
+// Xotiraga olinmagan eski xabarlar uchun ham shu qoida (bazada). Kamdan-kam: baza bekorga uyg'onmasin
+async function pruneOlder() {
+  if (store.kind !== 'postgres') return;
+  try {
+    const pinned = new Set([...chats.values()].filter((c) => c.pinned).map((c) => `m:${c.id}:${c.pinned.id}`));
+    const n = await store.dropOldMedia(idAt(Date.now() - MEDIA_TTL_MS), (key) => key.startsWith('m:' + SAVED_PREFIX) || pinned.has(key));
+    if (n) console.log(`30 kundan eski ${n} ta rasm/video/ovoz o'chirildi`);
+    for (const c of chats.values()) if (c.clearedAll) await dropCleared(c);
+  } catch (err) { console.error("Eski fayllarni o'chirib bo'lmadi:", err.message); }
+}
+// Hamma uchun tozalangan (c.clearedAll gacha) xabarlarning xotirada yo'qlarini bazadan o'chiradi
+const dropCleared = (c) => withHist(c, async (h) => {
+  if (!h.more || !c.clearedAll) return;
+  const upTo = idAt(c.clearedAll + 1);
+  const all = h.min <= upTo;
+  await store.dropOlder(c.id, all ? h.min : upTo, c.pinned?.id);
+  if (all && !c.pinned) h.more = false;
+});
 setInterval(pruneOldMessages, 10 * 60 * 1000).unref();
 
+// "Saqlangan xabarlar": har kimning faqat o'zi ko'radigan chati
+const SAVED_PREFIX = 'me:';
+const savedId = (name) => SAVED_PREFIX + name;
+function ensureSaved(name) {
+  const id = savedId(name);
+  if (!chats.has(id)) chats.set(id, { id, type: 'saved', name: 'Saqlangan xabarlar', members: new Set([name]), messages: [] });
+}
 const directId = (a, b) => 'd:' + [a, b].sort().join('|');
 const isMember = (c, name) => c.members.has(name);
 const avaUrl = (u) => (u?.avatar ? `/lib/_ava/${encodeURIComponent(u.name)}?v=${u.av || 1}` : null);
@@ -391,18 +542,24 @@ const summary = (c) => ({ id: c.id, type: c.type, name: c.name, members: [...c.m
 // "Faqat o'zim uchun" o'chirilgan xabarlar shu odamga ko'rinmaydi
 const visibleTo = (m, name) => !(m.hiddenFor || []).includes(name);
 // "Chatni tozalash" (faqat o'zim uchun): shu vaqtgacha bo'lgan xabarlar shu odamga ko'rinmaydi
-const clearedAt = (c, name) => c.cleared?.[name] || 0;
+const clearedAt = (c, name) => Math.max(c.cleared?.[name] || 0, c.clearedAll || 0);
 const messagesFor = (c, name) => { const t = clearedAt(c, name); return c.messages.filter((m) => m.time > t && visibleTo(m, name)); };
 const summaryFor = (c, name) => {
-  const list = messagesFor(c, name);
-  const last = list[list.length - 1];
+  const t = clearedAt(c, name);
+  let last = null, unread = 0;
+  // Oxiridan boshlab: chatni ochganda hammasi o'qilgan bo'ladi, shuning uchun birinchi o'qilganida to'xtasa bo'ladi
+  for (let i = c.messages.length - 1; i >= 0; i--) {
+    const m = c.messages[i];
+    if (m.time <= t) break;
+    if (!visibleTo(m, name)) continue;
+    last = last || m;
+    if (m.from === name) continue;
+    if (!(m.readBy || []).includes(name)) unread++;
+    else if (m.kind !== 'call') break; // javob berilgan qo'ng'iroq o'zi "o'qilgan" bo'ladi: undan oldingilar o'qilmagan bo'lishi mumkin
+  }
   const sum = summary(c);
-  if (sum.pinned && sum.pinned.time <= clearedAt(c, name)) sum.pinned = null; // tozalangan chatda eski mahkamlangan xabar ko'rinmaydi
-  return {
-    ...sum,
-    last: last ? { from: last.from, preview: previewOf(last), time: last.time } : null,
-    unread: list.filter((m) => m.from !== name && !(m.readBy || []).includes(name)).length,
-  };
+  if (sum.pinned && sum.pinned.time <= t) sum.pinned = null; // tozalangan chatda eski mahkamlangan xabar ko'rinmaydi
+  return { ...sum, last: last ? { from: last.from, preview: previewOf(last), time: last.time } : null, unread };
 };
 const publicUsers = () => [...users.values()].map((u) => ({
   name: u.name, online: [...(devices.get(u.name)?.values() || [])].some(Boolean), lastSeen: u.lastSeen || null, avatar: avaUrl(u),
@@ -410,6 +567,7 @@ const publicUsers = () => [...users.values()].map((u) => ({
 const recipientsOf = (c) => [...c.members];
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👏', '🙏'];
 const MAX_AVATAR_CHARS = 200000;
+const MAX_TOPS = 20; // ro'yxat tepasiga mahkamlanadigan chatlar
 const CHAT_BGS = ['std', 'tong', 'oqshom', 'bog', 'img', 'album', 'stk', 'stkset'];
 const MAX_GIF_CHARS = 4200000; // GIF fon ~3 MB gacha (baza joyi cheklangan)
 const BG_IMAGE_RE = /^data:image\/(webp|jpeg|png|gif);base64,/;
@@ -458,7 +616,8 @@ function setupPush() {
   webpush.setVapidDetails(subject, pushState.pub, pushState.priv);
 }
 const lastPush = new Map(); // ism -> oxirgi bildirishnoma vaqti
-function pushTo(name) {
+function pushTo(name, chatId = null) {
+  if (chatId && users.get(name)?.mutes?.includes(chatId)) return; // bu odam shu chat ovozini o'chirgan
   // Ilova shu odamning biror telefonida ekranda ochiq bo'lsa, bildirishnoma kerak emas
   if ([...(devices.get(name)?.values() || [])].some(Boolean)) return;
   const u = users.get(name);
@@ -488,6 +647,7 @@ function ensureChat(info, me) {
   const members = Array.isArray(info.members) ? [...new Set(info.members)].slice(0, 50) : [];
   if (!members.includes(me) || !members.every(validName)) return null;
   const direct = info.type === 'direct' && members.length === 2 && directId(...members) === info.id;
+  if (info.type === 'saved' && info.id === savedId(me) && members.length === 1) { ensureSaved(me); scheduleSave(); return chats.get(info.id); }
   const name = String(info.name || '').trim().slice(0, 40);
   if (!direct && !(info.type === 'group' && /^g:[a-z0-9]{6,24}$/.test(info.id) && name)) return null;
   for (const n of members) if (!users.has(n)) users.set(n, { name: n, lastSeen: null, avatar: null });
@@ -515,6 +675,7 @@ function setPinned(c, pinned, by = null) {
 }
 const RING_MS = 45000;   // javob berilmasa, qo'ng'iroq shuncha vaqtdan keyin tugaydi
 const RESUME_MS = 15000; // internet uzilib qolsa, qo'ng'iroq darhol uzilmaydi: shuncha kutiladi
+const trimFile = (c) => { if (store.kind !== 'postgres' && c.messages.length > FILE_MAX) c.messages.shift(); };
 // Qo'ng'iroq tugaganda chatga yoziladi: "📞 Qo'ng'iroq, 2:31" yoki "O'tkazib yuborilgan qo'ng'iroq"
 function logCall(call, status) {
   const id = directId(call.from, call.to);
@@ -531,7 +692,7 @@ function logCall(call, status) {
     readBy: status === 'missed' ? [] : [call.to], // javob bergan yoki rad etgan odam uni allaqachon ko'rgan
   };
   c.messages.push(msg);
-  if (c.messages.length > MAX_MESSAGES) c.messages.shift();
+  trimFile(c);
   scheduleSave();
   emitTo([call.from, call.to], 'message', { chatId: c.id, msg });
 }
@@ -739,6 +900,7 @@ io.on('connection', (socket) => {
     if (me && me !== name) devices.get(me)?.delete(socket.id);
     u.lastSeen = Date.now();
     if (u.avatar === undefined) u.avatar = null;
+    ensureSaved(name);
     if (!devices.has(name)) devices.set(name, new Map());
     devices.get(name).set(socket.id, true);
     scheduleSave();
@@ -750,6 +912,7 @@ io.on('connection', (socket) => {
       ...(issued ? { token: issued } : {}),
       admin: ADMINS.includes(name),
       chats: [...chats.values()].filter((c) => isMember(c, name)).map((c) => summaryFor(c, name)),
+      tops: u.tops || [], mutes: u.mutes || [],
       users: publicUsers(),
       fileKey: FILE_KEY,
       videoUrl: videoFor(name),
@@ -825,18 +988,84 @@ io.on('connection', (socket) => {
     ack({ ok: true, chat: summary(chat) });
   });
 
-  socket.on('history', async (chatId, ack) => {
-    const c = chats.get(chatId);
+  // Tarix bo'lib-bo'lib beriladi. So'rov: { chatId, limit } — oxirgilari; before: { id, time } — undan eskilari;
+  // from: id — shu xabardan oxirigacha (before gacha); fromTime — shu vaqtdan oxirigacha.
+  // after: { id } — undan keyingilari. Javobda more: bundan eskisi ham bor; newer: bundan yangisi ham bor. (Eski ilova nusxasi faqat chat id'sini yuboradi.)
+  socket.on('history', async (arg, ack = () => {}) => {
+    const q = typeof arg === 'string' ? { chatId: arg, limit: 200 } : arg || {};
+    const c = chats.get(q.chatId);
     if (!me || !c || !isMember(c, me)) return ack({ ok: false, messages: [] });
-    pruneOldMessages();
-    await loadChatMedia(c);
-    ack({ ok: true, messages: messagesFor(c, me) });
+    const h = histOf(c), name = me;
+    const older = () => h.more && !(c.messages.length && c.messages[0].time <= clearedAt(c, name));
+    const limit = Math.max(1, Math.min(200, Math.round(Number(q.limit)) || 60));
+    try {
+      let from = typeof q.from === 'string' ? q.from : null;
+      if (q.after && typeof q.after === 'object') { // eski joydan pastga surish
+        await findMsg(c, q.after.id);
+        const list = messagesFor(c, name);
+        let i = list.findIndex((m) => m.id === q.after.id) + 1;
+        if (!i) { i = list.findIndex((m) => m.time > (Number(q.after.time) || 0)); if (i < 0) i = list.length; }
+        const messages = await Promise.all(list.slice(i, i + limit).map((m) => viewOf(c, m)));
+        return ack({ ok: true, messages, newer: i + limit < list.length });
+      }
+      if (from) await findMsg(c, from);
+      const fromTime = Number(q.fromTime) || 0;
+      if (fromTime && h.more && idAt(fromTime) < h.min) await extendBack(c, { from: idAt(fromTime) });
+      let list, start, end;
+      for (;;) {
+        list = messagesFor(c, name);
+        end = list.length;
+        if (q.before && typeof q.before === 'object') {
+          const i = list.findIndex((m) => m.id === q.before.id);
+          end = i >= 0 ? i : list.findIndex((m) => m.time >= (Number(q.before.time) || 0));
+          if (end < 0) end = list.length;
+        }
+        if (from) {
+          const i = list.findIndex((m) => m.id === from);
+          if (i < 0) { from = null; if (q.before) return ack({ ok: true, messages: [], more: true, missing: true }); continue; }
+          start = Math.min(i, end) - 15;
+        } else if (fromTime) {
+          const i = list.findIndex((m) => m.time >= fromTime);
+          start = i < 0 ? end - limit : Math.min(i, end - limit);
+        } else start = end - limit;
+        if (start >= 0 || !older()) break;
+        await extendBack(c);
+      }
+      const newer = !!from && end - Math.max(0, start) > GAP_MAX;
+      if (newer) end = Math.max(0, start) + 2 * limit;
+      start = Math.max(0, start, end - 5000);
+      const messages = await Promise.all(list.slice(start, end).map((m) => viewOf(c, m)));
+      ack({ ok: true, messages, more: start > 0 || !!older(), ...(newer ? { newer } : {}), ...(q.from && !from ? { missing: true } : {}) });
+    } catch (err) {
+      console.error("Tarixni o'qib bo'lmadi:", err.message);
+      ack({ ok: false, messages: [], error: "Eski xabarlarni o'qib bo'lmadi. Qayta urinib ko'ring." });
+    }
   });
 
-  socket.on('send_message', (m = {}, ack = () => {}) => {
+  // Chatni ro'yxat tepasiga mahkamlash (top) va ovozini o'chirish (mute): faqat o'zim uchun, hamma telefonlarimda
+  socket.on('chat_pref', ({ chatId, top, mute } = {}, ack = () => {}) => {
+    const u = me && users.get(me);
+    const c = chats.get(chatId);
+    if (!u || !c || !isMember(c, me)) return ack({ ok: false, error: 'Suhbat topilmadi' });
+    const alive = (list) => (list || []).filter((id) => id !== chatId && chats.has(id));
+    if (typeof top === 'boolean') {
+      const rest = alive(u.tops);
+      if (top && rest.length >= MAX_TOPS) return ack({ ok: false, error: `Ko'pi bilan ${MAX_TOPS} ta chatni mahkamlash mumkin` });
+      u.tops = top ? [chatId, ...rest] : rest; // oxirgi mahkamlangani eng tepada
+    }
+    if (typeof mute === 'boolean') u.mutes = mute ? [chatId, ...alive(u.mutes)] : alive(u.mutes);
+    scheduleSave();
+    const state = { tops: u.tops || [], mutes: u.mutes || [] };
+    emitTo([me], 'chat_prefs', state);
+    ack({ ok: true, ...state });
+  });
+
+  socket.on('send_message', async (m = {}, ack = () => {}) => {
     if (!me || !m) return ack({ ok: false, retry: true });
     const c = chats.get(m.chatId) || ensureChat({ ...m.chat, id: m.chatId }, me);
     if (!c || !isMember(c, me)) return ack({ ok: false, error: 'Suhbat topilmadi' });
+    // Javob yozilayotgan xabar eski bo'lsa, avval bazadan o'qiladi
+    const target = typeof m.replyTo === 'string' ? (c.messages.find((x) => x.id === m.replyTo) || await findMsg(c, m.replyTo)) : null;
     // Aloqa uzilib qayta yuborilgan xabar ikki marta chiqmasin
     const cid = typeof m.cid === 'string' && MSG_ID_RE.test(m.cid) ? m.cid : null;
     if (cid && c.messages.some((x) => x.cid === cid && x.from === me)) return ack({ ok: true });
@@ -854,22 +1083,21 @@ io.on('connection', (socket) => {
       readBy: [], // xabarni o'qiganlar ro'yxati
     };
     // Javob: nusxa olinadi (asl xabar keyin o'chsa ham ko'rinishi uchun)
-    if (typeof m.replyTo === 'string') {
-      const target = c.messages.find((x) => x.id === m.replyTo);
-      if (target) msg.reply = { id: target.id, from: target.from, preview: previewOf(target) };
-    }
+    if (target) msg.reply = { id: target.id, from: target.from, preview: previewOf(target) };
     // Uzatilgan (forward) xabar: asl muallif ismi saqlanadi
     if (typeof m.fwd === 'string' && m.fwd.trim()) msg.fwd = m.fwd.trim().slice(0, 24);
     c.messages.push(msg);
-    if (c.messages.length > MAX_MESSAGES) c.messages.shift();
+    trimFile(c);
     scheduleSave();
 
     const recipients = [...c.members];
     emitTo(recipients, 'message', { chatId: c.id, msg });
     ack({ ok: true });
-    for (const n of recipients) if (n !== me) pushTo(n);
+    for (const n of recipients) if (n !== me) pushTo(n, c.id);
   });
 
+  // Xabar xotirada yo'q, lekin bazadagi eski qismga tegishli (telefondan so'rash kerak emas)
+  const inOlder = (c, id) => { const h = histOf(c); return h.more && id < h.min; };
   // Telefondagi nusxa bilan solishtirish: serverda yo'q xabarlar so'raladi
   socket.on('sync', (data, ack = () => {}) => {
     if (!me) return ack({ ok: false });
@@ -892,8 +1120,8 @@ io.on('connection', (socket) => {
       const c = ensureChat(info, me);
       if (!c) continue;
       const have = new Set(c.messages.map((m) => m.id));
-      const ids = (Array.isArray(info.ids) ? info.ids : []).slice(0, MAX_MESSAGES)
-        .filter((id) => MSG_ID_RE.test(id) && !have.has(id) && !gone.has(id));
+      const ids = (Array.isArray(info.ids) ? info.ids : []).slice(0, SYNC_IDS)
+        .filter((id) => MSG_ID_RE.test(id) && !have.has(id) && !gone.has(id) && !inOlder(c, id) && idTime(id) > (c.clearedAll || 0));
       if (ids.length) want[c.id] = ids;
       if (!c.bgv && info.bgv) wantBg.push(c.id);
       if (c.type === 'group' && (Number(info.av) || 0) > (c.av || 0)) wantAva.push(c.id);
@@ -905,7 +1133,8 @@ io.on('connection', (socket) => {
     const now = Date.now();
     if (!me || !c || !isMember(c, me) || !msg || !MSG_ID_RE.test(msg.id) || gone.has(msg.id) || !validName(msg.from)
       || !c.members.has(msg.from)
-      || !(msg.time > now - MESSAGE_TTL_MS && msg.time < now + 60000)
+      || !(msg.time > now - SYNC_MS && msg.time < now + 60000)
+      || msg.time <= (c.clearedAll || 0) || inOlder(c, msg.id)
       || c.messages.some((x) => x.id === msg.id || (msg.cid && x.cid === msg.cid && x.from === msg.from))) return ack({ ok: false });
     const content = buildContent(msg, true);
     if (!content) return ack({ ok: false });
@@ -924,7 +1153,7 @@ io.on('connection', (socket) => {
     if (hiddenFor.length) out.hiddenFor = hiddenFor;
     const at = c.messages.findIndex((x) => x.time > out.time);
     c.messages.splice(at < 0 ? c.messages.length : at, 0, out);
-    if (c.messages.length > MAX_MESSAGES) c.messages.shift();
+    trimFile(c);
     scheduleSave();
     refreshChat(c);
     ack({ ok: true });
@@ -1077,6 +1306,7 @@ io.on('connection', (socket) => {
     if (!set) return ack({ ok: false, error: "Noto'g'ri to'plam" });
     const old = packStore.get(set.id);
     if (!old || old.owner === me) { // boshqa odamning to'plamini o'zgartirmaymiz
+      dropRec('p:' + set.id);
       packStore.set(set.id, { ...set, owner: me, sig: setSig(set.stickers), at: Date.now() });
       savePackStore();
     }
@@ -1084,8 +1314,8 @@ io.on('connection', (socket) => {
   });
   socket.on('get_pack', async (data, ack = () => {}) => {
     const p = me && packStore.get(String((data || {}).id));
-    if (p && hasPlaceholder(p.stickers)) await hydrate('p:' + p.id);
-    ack(p ? { ok: true, pack: { id: p.id, name: p.name, stickers: p.stickers } } : { ok: false });
+    const full = p && await filled('p:' + p.id, p);
+    ack(p ? { ok: true, pack: { id: p.id, name: p.name, stickers: full.stickers } } : { ok: false });
   });
 
   // ---- Stiker sozlamalarini sinxronlash (sevimlilar, oxirgilar, tartib, emoji) ----
@@ -1151,10 +1381,10 @@ io.on('connection', (socket) => {
   });
 
   // Faqat o'zi yozgan matnli xabarni tahrirlash mumkin
-  socket.on('edit_message', ({ chatId, msgId, text } = {}, ack = () => {}) => {
+  socket.on('edit_message', async ({ chatId, msgId, text } = {}, ack = () => {}) => {
     const c = chats.get(chatId);
     if (!me || !c || !isMember(c, me)) return ack({ ok: false });
-    const msg = c.messages.find((x) => x.id === msgId);
+    const msg = await findMsg(c, msgId);
     if (!msg || msg.from !== me || msg.kind !== 'text') {
       return ack({ ok: false, error: "Bu xabarni tahrirlab bo'lmaydi" });
     }
@@ -1174,7 +1404,7 @@ io.on('connection', (socket) => {
   });
 
   // Xabarni chat tepasida mahkamlash (msgId: null — olib tashlash). Chatdagi istalgan a'zo qila oladi.
-  socket.on('pin_message', ({ chatId, msgId } = {}, ack = () => {}) => {
+  socket.on('pin_message', async ({ chatId, msgId } = {}, ack = () => {}) => {
     const c = chats.get(chatId);
     if (!me || !c || !isMember(c, me)) return ack({ ok: false });
     if (msgId === null) {
@@ -1182,7 +1412,7 @@ io.on('connection', (socket) => {
       setPinned(c, null, me);
       return ack({ ok: true });
     }
-    const msg = c.messages.find((x) => x.id === msgId);
+    const msg = await findMsg(c, msgId);
     if (!msg || !visibleTo(msg, me) || msg.time <= clearedAt(c, me)) return ack({ ok: false, error: 'Xabar topilmadi' });
     setPinned(c, { id: msg.id, from: msg.from, kind: msg.kind, preview: previewOf(msg) || '…', time: msg.time, by: me, at: Date.now() }, me);
     ack({ ok: true });
@@ -1196,26 +1426,31 @@ io.on('connection', (socket) => {
     const at = Date.now();
     if (forAll) {
       if (c.type !== 'direct') return ack({ ok: false, error: "Guruhni faqat o'zingiz uchun tozalash mumkin" });
-      for (const m of c.messages) gone.set(m.id, at);
+      for (const m of c.messages) if (m.time > at - SYNC_MS) gone.set(m.id, at);
       c.messages = [];
+      c.clearedAll = at;
       if (c.pinned) setPinned(c, null);
       emitTo(recipientsOf(c), 'chat_cleared', { chatId: c.id, at, all: true, by: me });
     } else {
       c.cleared = { ...(c.cleared || {}), [me]: at };
       // Hamma a'zo tozalagan xabarlar endi hech kimga kerak emas: serverdan ham o'chiriladi
       const minAt = Math.min(...[...c.members].map((n) => clearedAt(c, n)));
-      if (minAt > 0) {
+      if (minAt > (c.clearedAll || 0)) {
         const keep = [];
         for (const m of c.messages) {
-          if (m.time <= minAt && m.id !== c.pinned?.id) gone.set(m.id, at); else keep.push(m);
+          if (m.time > minAt || m.id === c.pinned?.id) keep.push(m);
+          else if (m.time > at - SYNC_MS) gone.set(m.id, at);
         }
         c.messages = keep;
+        c.clearedAll = minAt;
+        if (c.type === 'saved' && c.pinned) setPinned(c, null);
       }
       emitTo([me], 'chat_cleared', { chatId: c.id, at, all: false, by: me });
     }
     scheduleSave();
     refreshChat(c);
     ack({ ok: true, at });
+    dropCleared(c).catch((err) => console.error("Eski xabarlarni o'chirib bo'lmadi:", err.message)); // 12 soat ichida qayta uriniladi
   });
 
   // Bildirishnoma: telefon obuna bo'ladi. Faqat taniqli push xizmatlariga yuboriladi.
@@ -1248,33 +1483,47 @@ io.on('connection', (socket) => {
   });
 
   // Xabarni o'chirish: hamma uchun (faqat o'z xabari) yoki faqat o'zim uchun
-  socket.on('delete_message', ({ chatId, msgId, forAll } = {}, ack = () => {}) => {
-    const c = chats.get(chatId);
-    if (!me || !c || !isMember(c, me)) return ack({ ok: false });
-    const msg = c.messages.find((x) => x.id === msgId);
-    if (!msg) return ack({ ok: false, error: 'Xabar topilmadi' });
+  function removeMsg(c, msg, forAll) {
     if (forAll) {
-      if (msg.from !== me) return ack({ ok: false, error: "Faqat o'z xabaringizni hamma uchun o'chirish mumkin" });
       c.messages = c.messages.filter((x) => x !== msg);
       gone.set(msg.id, Date.now());
+      dropRec(`m:${c.id}:${msg.id}`);
       if (c.pinned?.id === msg.id) setPinned(c, null);
       for (const x of c.messages) {
         if (x.reply && x.reply.id === msg.id) x.reply.preview = "🗑 O'chirilgan xabar";
       }
-      emitTo(recipientsOf(c), 'message_deleted', { chatId: c.id, id: msg.id, forAll: true });
+      for (const n of recipientsOf(c)) emitTo([n], 'message_deleted', { chatId: c.id, id: msg.id, forAll: true, last: summaryFor(c, n).last });
     } else {
       msg.hiddenFor = [...new Set([...(msg.hiddenFor || []), me])];
-      emitTo([me], 'message_deleted', { chatId: c.id, id: msg.id });
+      emitTo([me], 'message_deleted', { chatId: c.id, id: msg.id, last: summaryFor(c, me).last });
     }
     scheduleSave();
+  }
+  socket.on('delete_message', async ({ chatId, msgId, forAll } = {}, ack = () => {}) => {
+    const c = chats.get(chatId);
+    if (!me || !c || !isMember(c, me)) return ack({ ok: false });
+    const msg = await findMsg(c, msgId);
+    if (!msg) return ack({ ok: false, error: 'Xabar topilmadi' });
+    if (forAll && msg.from !== me) return ack({ ok: false, error: "Faqat o'z xabaringizni hamma uchun o'chirish mumkin" });
+    removeMsg(c, msg, !!forAll);
     ack({ ok: true });
+  });
+  // Bir nechta tanlangan xabarni birga o'chirish
+  socket.on('delete_messages', async ({ chatId, ids, forAll } = {}, ack = () => {}) => {
+    const c = chats.get(chatId);
+    if (!me || !c || !isMember(c, me) || !Array.isArray(ids)) return ack({ ok: false });
+    const list = [];
+    for (const id of [...new Set(ids)].slice(0, 100)) { const m = await findMsg(c, id); if (m) list.push(m); }
+    if (forAll && list.some((m) => m.from !== me)) return ack({ ok: false, error: "Faqat o'z xabarlaringizni hamma uchun o'chirish mumkin" });
+    for (const m of list) removeMsg(c, m, !!forAll);
+    ack({ ok: true, count: list.length });
   });
 
   // Reaksiya: har kim bitta reaksiya qo'yadi; o'sha reaksiyani qayta bossa — olib tashlanadi
-  socket.on('react', ({ chatId, msgId, emoji } = {}, ack = () => {}) => {
+  socket.on('react', async ({ chatId, msgId, emoji } = {}, ack = () => {}) => {
     const c = chats.get(chatId);
     if (!me || !c || !isMember(c, me)) return ack({ ok: false });
-    const msg = c.messages.find((x) => x.id === msgId);
+    const msg = await findMsg(c, msgId);
     if (!msg || !REACTIONS.includes(emoji)) return ack({ ok: false });
     const had = (msg.reactions?.[emoji] || []).includes(me);
     const next = {};
@@ -1290,7 +1539,7 @@ io.on('connection', (socket) => {
   });
 
   // Barcha chatlarim ichidan matnli xabarlarni qidirish
-  socket.on('search', ({ q } = {}, ack = () => {}) => {
+  socket.on('search', async ({ q } = {}, ack = () => {}) => {
     const query = String(q || '').trim().toLowerCase().slice(0, 100);
     if (!me || query.length < 2) return ack({ ok: true, results: [] });
     const results = [];
@@ -1301,6 +1550,19 @@ io.on('connection', (socket) => {
           results.push({ chatId: c.id, id: m.id, from: m.from, time: m.time, text: m.text.slice(0, 160) });
         }
       }
+    }
+    // Xotirada yo'q eski xabarlar bazaning o'zida qidiriladi
+    const older = [...chats.values()].filter((c) => isMember(c, me) && histOf(c).more).map((c) => [c.id, histOf(c).min]);
+    if (older.length) {
+      try {
+        const have = new Set(results.map((r) => r.id));
+        for (const m of await store.searchOlder(older, query)) {
+          const c = chats.get(m.chatId);
+          if (c && !have.has(m.id) && m.kind === 'text' && m.time > clearedAt(c, me) && visibleTo(m, me)) {
+            results.push({ chatId: c.id, id: m.id, from: m.from, time: m.time, text: m.text.slice(0, 160) });
+          }
+        }
+      } catch (err) { console.error('Eski xabarlardan qidirib bo\'lmadi:', err.message); }
     }
     results.sort((a, b) => b.time - a.time);
     ack({ ok: true, results: results.slice(0, 60) });
@@ -1507,6 +1769,9 @@ io.on('connection', (socket) => {
 // Avval ma'lumot yuklanadi, keyin server ulanishlarni qabul qiladi
 load().then(() => {
   pruneOldMessages();
+  // Ma'lumot to'liq o'qilgandan keyin (mahkamlangan xabarlar ro'yxati kerak)
+  setTimeout(pruneOlder, Number(process.env.PRUNE_DELAY_MS) || 60 * 1000).unref();
+  setInterval(pruneOlder, 12 * 60 * 60 * 1000).unref();
   server.listen(PORT, () => console.log(`Server ishga tushdi: http://localhost:${PORT} (saqlash: ${store.kind === 'postgres' ? (store.count > 1 ? `${store.count} ta baza` : 'baza') : 'fayl'})`));
 }).catch((err) => {
   console.error('Server ishga tushmadi:', err.message);
