@@ -439,9 +439,10 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
         <button id="pickDel" class="red" hidden>🗑 O'chirish</button>
         <button id="pickCancel" class="gray" hidden>✕</button>
       </div>
-      <input type="file" id="setFile" accept=".tgs,.webm,.webp,.png,.jpg,.jpeg,.gif" multiple hidden>
+      <!-- Android'da .tgs va .zip ning turi tanilmay, fayl kulrang bo'lib qolmasin: hamma fayl ko'rinadi, keraklisi kodda tekshiriladi -->
+      <input type="file" id="setFile" multiple hidden>
       <input type="file" id="dirFile" webkitdirectory multiple hidden>
-      <input type="file" id="zipFile" accept=".zip,application/zip,application/x-zip-compressed" hidden>
+      <input type="file" id="zipFile" hidden>
       <div id="tabBody">
       <div id="recentBox" hidden>
         <div class="recent-head"><span>🕘 Oxirgi yuborilganlar</span><button id="recentClear" class="gray">Tozalash</button></div>
@@ -2459,7 +2460,10 @@ $('zipFile').onchange = async () => {
   const f = $('zipFile').files[0];
   $('zipFile').value = '';
   if (!f) return;
-  if (f.size > 200 * 1024 * 1024) return alert('ZIP juda katta (200 MB gacha)');
+  if (f.size > 300 * 1024 * 1024) return alert('ZIP juda katta (300 MB gacha). Ikkiga bo\'lib yuklang.');
+  // Turi emas, ichidagi belgi tekshiriladi (telefon ZIP ni turli nom bilan beradi)
+  const head = new Uint8Array(await f.slice(0, 4).arrayBuffer());
+  if (head[0] !== 0x50 || head[1] !== 0x4b) return alert("Bu ZIP fayl emas. Papkalarni siqib (ZIP qilib), shu .zip faylni tanlang.");
   showBusy('ZIP ochilmoqda...');
   let items;
   try { items = await readZip(f); } catch { hideBusy(); return alert("Bu ZIP faylni ochib bo'lmadi"); }
