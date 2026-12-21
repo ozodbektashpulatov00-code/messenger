@@ -265,7 +265,7 @@ input:not([type=range]):focus{border-color:var(--accent)}
 #netBar::before{content:'';flex:none;width:13px;height:13px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:netSpin .9s linear infinite}
 @keyframes netSpin{to{transform:rotate(1turn)}}
 .msg.pending{opacity:.72}
-#busy{display:none;position:fixed;top:calc(76px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);background:var(--panel);color:var(--text);border:1px solid var(--line);padding:10px 18px;border-radius:14px;z-index:41;box-shadow:0 6px 20px rgba(10,5,16,.35);font-size:14px;white-space:nowrap}
+#busy{display:none;position:fixed;top:calc(76px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);background:var(--panel);color:var(--text);border:1px solid var(--line);padding:10px 18px;border-radius:14px;z-index:41;box-shadow:0 6px 20px rgba(10,5,16,.35);font-size:14px;white-space:pre-line;text-align:center;max-width:92vw;width:max-content}
 
 /* Kalkulyatordan chatga o'tish: yurakcha ichida O va Z */
 #intro{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 45%,#4a2648,#1c1524 70%);cursor:pointer;animation:introOut .5s ease-in 3s forwards}
@@ -2405,18 +2405,41 @@ async function prepSetFile(name, blob) {
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   return { ext: m[1], bytes: bytes.buffer };
 }
-// Bitta to'plamni serverga yuklaydi. Natija: { ok, id, added, skipped, error }
-async function uploadSet(name, files, label = '') {
+// Bitta to'plamni serverga yuklaydi: fayllar 10 tadan (yoki ~5 MB) bo'lib, bir vaqtda 4 bo'lak yuboriladi.
+// Natija: { ok, id, added, skipped, error }
+const BATCH_FILES = 10, BATCH_BYTES = 5 * 1024 * 1024, IN_FLIGHT = 4; // socket.io bitta xabarda 10 tagacha fayl qabul qiladi
+async function uploadSet(name, files, progress = () => {}) {
   const start = await emitAsync('set_start', { name });
   if (!start?.ok) return { ok: false, error: start?.error || "Yuklab bo'lmadi" };
-  let added = 0, skipped = 0;
-  for (let i = 0; i < files.length; i++) {
-    showBusy(`${label}Yuklanmoqda: «${name}» ${i + 1}/${files.length}`);
-    try {
-      const f = await prepSetFile(files[i].name, await files[i].get());
-      const res = f && await emitAsync('set_file', f);
-      if (res?.ok) added++; else skipped++;
-    } catch { skipped++; }
+  let added = 0, skipped = 0, next = 0;
+  // Keyingi bo'lakni tayyorlaydi (rasmlar shu yerda webp ga aylantiriladi)
+  const takeBatch = async () => {
+    const batch = [];
+    let size = 0;
+    while (next < files.length && batch.length < BATCH_FILES && size < BATCH_BYTES) {
+      const f = files[next++];
+      try {
+        const prepared = await prepSetFile(f.name, await f.get());
+        if (prepared) { batch.push(prepared); size += prepared.bytes.byteLength; } else skipped++;
+      } catch { skipped++; }
+    }
+    return batch;
+  };
+  const sending = new Set();
+  progress(0, skipped);
+  while (next < files.length || sending.size) {
+    while (next < files.length && sending.size < IN_FLIGHT) {
+      const batch = await takeBatch();
+      if (!batch.length) continue;
+      const job = emitAsync('set_files', { files: batch }).then((res) => {
+        const ok = (res?.results || []).filter(Boolean).length;
+        added += ok;
+        skipped += batch.length - ok;
+        progress(added, skipped);
+      }).finally(() => sending.delete(job));
+      sending.add(job);
+    }
+    if (sending.size) await Promise.race(sending);
   }
   const done = await emitAsync('set_finish', null);
   return done?.ok ? { ok: true, id: done.id, added, skipped } : { ok: false, error: done?.error, added: 0, skipped };
@@ -2427,16 +2450,26 @@ async function uploadSets(groups) {
   const list = groups.slice(0, 20).map((g) => `• ${g.name} — ${g.files.length} ta`).join('\n');
   const more = groups.length > 20 ? `\n... yana ${groups.length - 20} ta` : '';
   if (!confirm(`${groups.length} ta to'plam topildi:\n${list}${more}\n\nYuklaymi?`)) return;
-  let made = 0, skipped = 0, lastId = null, error = '';
+  const total = groups.reduce((n, g) => n + g.files.length, 0);
+  let made = 0, skipped = 0, doneFiles = 0, lastId = null, error = '';
+  const t0 = Date.now();
   for (let i = 0; i < groups.length; i++) {
-    const res = await uploadSet(groups[i].name, groups[i].files, groups.length > 1 ? `${i + 1}/${groups.length} · ` : '');
+    const g = groups[i];
+    const res = await uploadSet(g.name, g.files, (a, sk) => {
+      const now = doneFiles + a + sk;
+      const sec = (Date.now() - t0) / 1000;
+      const left = now > 0 && sec > 3 ? Math.round((sec / now) * (total - now)) : null;
+      const eta = left === null ? '' : left >= 60 ? ` · ~${Math.ceil(left / 60)} daqiqa qoldi` : ` · ~${left} soniya qoldi`;
+      showBusy(`Yuklanmoqda: ${now}/${total} stiker · to'plam ${i + 1}/${groups.length} «${g.name}»${eta}\nOynani yopmang`);
+    });
+    doneFiles += g.files.length;
     skipped += res.skipped || 0;
     if (res.ok) { made++; lastId = res.id; } else { error = res.error || ''; if (/chegara/.test(error)) break; }
   }
   hideBusy();
   if (lastId) { wantedSet = lastId; loadLibrary(); }
   let msg = made === groups.length ? `✓ ${made} ta to'plam qo'shildi` : `${made} ta to'plam qo'shildi, ${groups.length - made} tasi qo'shilmadi${error ? ` (${error})` : ''}`;
-  if (skipped) msg += `\n${skipped} ta fayl o'tkazib yuborildi (turi yoki hajmi mos emas)`;
+  if (skipped) msg += `\n${skipped} ta fayl o'tkazib yuborildi (turi yoki hajmi mos emas, yoki joy tugadi)`;
   if (made === groups.length && !skipped) notice(msg); else alert(msg);
 }
 
