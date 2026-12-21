@@ -73,6 +73,12 @@ app.get('/lib/_gava/:id', async (req, res) => {
   if (isPlaceholder(c?.avatar)) await hydrate('c:' + c.id);
   sendDataUrl(res, c?.avatar);
 });
+// Almashinadigan fon rasmi: har biri o'z manzilida, telefon bir marta yuklab o'zida saqlaydi (id o'zgarmaydi)
+app.get('/lib/_wp/:chatId/:id', async (req, res) => {
+  const w = wpImages.get(`${req.params.chatId}/${req.params.id}`);
+  if (isPlaceholder(w?.image)) await hydrate(`w:${w.chatId}:${w.id}`);
+  sendDataUrl(res, w?.image);
+});
 app.use('/lib', express.static(LIB_DIR, { maxAge: '30d', setHeaders: (res) => res.setHeader('Cache-Control', 'private, max-age=2592000') }));
 // Foydalanuvchi yuklagan stiker fayli diskda yo'q bo'lsa (server qayta ishga tushgan), bazadan olinadi
 app.get('/lib/:dir/:file', async (req, res) => {
@@ -116,6 +122,8 @@ const chats = new Map();    // chatId -> { id, type, name, members:Set, messages
 const inCall = new Map();   // name -> { peer, sid }; sid — qo'ng'iroqdagi qurilma (javob berilguncha null)
 
 const gone = new Map();     // hamma uchun o'chirilgan xabar id -> vaqt (tiklanib qolmasin)
+// Almashinadigan fon rasmlari: '<chatId>/<id>' -> { chatId, id, image }. Ro'yxat (tartib) chatning o'zida: c.wp = [{ id, by, at }]
+const wpImages = new Map();
 
 const GENERAL_ID = 'general';
 const MAX_MESSAGES = 1000;
@@ -156,6 +164,7 @@ function snapshot() {
   }
   for (const u of users.values()) r.set('u:' + u.name, { obj: u });
   for (const p of packStore.values()) r.set('p:' + p.id, { obj: p });
+  for (const w of wpImages.values()) r.set(`w:${w.chatId}:${w.id}`, { obj: w, grp: `w:${w.chatId}:${w.id}` });
   r.set('sets', { obj: userSets });
   r.set('gone', { obj: [...gone] });
   return r;
@@ -185,6 +194,7 @@ async function load() {
     else if (k.startsWith('u:')) users.set(v.name, v);
     else if (k.startsWith('p:')) packStore.set(v.id, v);
     else if (k.startsWith('m:')) msgs.push(v);
+    else if (k.startsWith('w:')) wpImages.set(`${v.chatId}/${v.id}`, v);
     else if (k === 'sets' && Array.isArray(v)) userSets = v;
     else if (k === 'gone' && Array.isArray(v)) for (const [id, at] of v) gone.set(id, at);
   }
@@ -239,6 +249,7 @@ function hydrate(grp) {
       if (rec.startsWith('c:')) return chats.get(rec.slice(2));
       if (rec.startsWith('u:')) return users.get(rec.slice(2));
       if (rec.startsWith('p:')) return packStore.get(rec.slice(2));
+      if (rec.startsWith('w:')) { const [chatId, id] = [rec.slice(2, rec.lastIndexOf(':')), rec.slice(rec.lastIndexOf(':') + 1)]; return wpImages.get(`${chatId}/${id}`); }
       if (rec.startsWith('m:')) {
         const c = chats.get(grp.slice(5));
         const id = rec.slice(rec.lastIndexOf(':') + 1);
@@ -286,7 +297,7 @@ const isMember = (c, name) => c.id === GENERAL_ID || c.members.has(name);
 const avaUrl = (u) => (u?.avatar ? `/lib/_ava/${encodeURIComponent(u.name)}?v=${u.av || 1}` : null);
 const groupAvaUrl = (c) => (c.avatar ? `/lib/_gava/${encodeURIComponent(c.id)}?v=${c.av || 1}` : null);
 const summary = (c) => ({ id: c.id, type: c.type, name: c.name, members: c.id === GENERAL_ID ? [] : [...c.members], bgv: c.bgv || 0,
-  avatar: groupAvaUrl(c), av: c.av || 0, pinned: c.pinned || null });
+  avatar: groupAvaUrl(c), av: c.av || 0, pinned: c.pinned || null, wp: (c.wp || []).map((w) => w.id) });
 // Ro'yxat uchun: oxirgi xabar va shu odam o'qimagan xabarlar soni
 // "Faqat o'zim uchun" o'chirilgan xabarlar shu odamga ko'rinmaydi
 const visibleTo = (m, name) => !(m.hiddenFor || []).includes(name);
@@ -306,8 +317,10 @@ const publicUsers = () => [...users.values()].map((u) => ({
 const recipientsOf = (c) => (c.id === GENERAL_ID ? [...users.keys()] : [...c.members]);
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👏', '🙏'];
 const MAX_AVATAR_CHARS = 200000;
-const CHAT_BGS = ['std', 'tong', 'oqshom', 'bog', 'img'];
+const CHAT_BGS = ['std', 'tong', 'oqshom', 'bog', 'img', 'album'];
 const MAX_BG_CHARS = 3000000;
+const MAX_WP = 60;              // bitta chatda almashinadigan fon rasmlari soni
+const MAX_WP_CHARS = 1000000;   // bitta rasm (~730 KB); telefon 1280px gacha kichraytirib, ~150-300 KB yuboradi
 const socketsOf = (name) => [...(devices.get(name)?.keys() || [])];
 const emitTo = (names, event, payload) => {
   for (const n of names) {
@@ -999,6 +1012,33 @@ io.on('connection', (socket) => {
     c.bgv = Date.now();
     scheduleSave();
     emitTo(recipientsOf(c), 'chat_bg', { chatId: c.id, bg: clean, bgv: c.bgv, by: me, quiet: !!restore });
+    ack({ ok: true });
+  });
+  // Almashinadigan fon: chat a'zolaridan istalgani rasm qo'shadi yoki olib tashlaydi.
+  // Qaysi rasm ko'rinishini telefon soatdan hisoblaydi (har 10 daqiqada keyingisi), shuning uchun hamma bir xil rasmni ko'radi.
+  const sendWp = (c) => emitTo(recipientsOf(c), 'chat_wp', { chatId: c.id, wp: c.wp.map((w) => w.id), by: me });
+  socket.on('wp_add', ({ chatId, image } = {}, ack = () => {}) => {
+    const c = chats.get(chatId);
+    if (!me || !c || !isMember(c, me)) return ack({ ok: false });
+    if (!(typeof image === 'string' && image.length <= MAX_WP_CHARS && /^data:image\/(webp|jpeg|png);base64,/.test(image))) {
+      return ack({ ok: false, error: "Rasm juda katta yoki noto'g'ri" });
+    }
+    c.wp = c.wp || [];
+    if (c.wp.length >= MAX_WP) return ack({ ok: false, error: `Ko'pi bilan ${MAX_WP} ta rasm qo'yish mumkin` });
+    const id = crypto.randomBytes(6).toString('hex');
+    wpImages.set(`${c.id}/${id}`, { chatId: c.id, id, image });
+    c.wp.push({ id, by: me, at: Date.now() });
+    scheduleSave();
+    sendWp(c);
+    ack({ ok: true, id });
+  });
+  socket.on('wp_delete', ({ chatId, id } = {}, ack = () => {}) => {
+    const c = chats.get(chatId);
+    if (!me || !c || !isMember(c, me) || !(c.wp || []).some((w) => w.id === id)) return ack({ ok: false });
+    c.wp = c.wp.filter((w) => w.id !== id);
+    wpImages.delete(`${c.id}/${id}`);
+    scheduleSave();
+    sendWp(c);
     ack({ ok: true });
   });
   socket.on('get_chat_bg', async ({ chatId } = {}, ack = () => {}) => {

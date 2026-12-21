@@ -37,6 +37,7 @@ Bu bepul tunnel manzili har safar o'zgaradi. Doimiy manzil uchun xosting (Render
 - Qidiruv: chat va odam nomi bo'yicha, hamda barcha chatlardagi matnli xabarlar ichidan; natijani bossa o'sha xabarga o'tadi
 - Xabarni boshqa chatga uzatish (forward), "Uzatildi: <ism>" belgisi bilan
 - Chat foni: chat ochiq turganda tanlangan fon (rang yoki rasm) chatdagi hammaga ko'rinadi va serverda (`data.json`) saqlanadi; chat ochilmaganda tanlangan fon faqat shu brauzerda, umumiy fon qo'yilmagan chatlar uchun
+- Almashinadigan fon: chat ochiq turganda Sozlamalar (yoki chat tepasidagi 🖼) → "＋ Rasmlar qo'shish" → galereyadan bir nechta rasm. Rasmlar navbat bilan har 10 daqiqada almashadi va chatdagi hammaga ko'rinadi (qaysi rasm turishini telefon soatdan hisoblaydi, shuning uchun hammada bir xil). 🔁 tugmasi shu fonni yoqadi, rasmdagi ✕ olib tashlaydi. Bitta chatda 60 tagacha rasm; telefon har birini 1280px gacha kichraytiradi (~150–300 KB). Rasm `/lib/_wp/<chat>/<id>` manzilida beriladi, telefon uni bir marta yuklab o'zida saqlaydi; bazada har bir rasm alohida yozuv (`w:<chat>:<id>`)
 - Profil rasmi: chap tepadagi ismingizni bosing (yoki Sozlamalar → Profil rasmi); 320px kvadrat, `data.json`da saqlanadi. Rasm `/lib/_ava/<ism>?v=` manzilida beriladi, ro'yxatga faqat manzil yoziladi
 - Guruh rasmi: guruh sarlavhasini bosing → "📷 Guruh rasmi" (`set_chat_avatar`, `/lib/_gava/<id>?v=`). Server qayta ishga tushib rasmni unutsa, a'zolarning telefonidagi nusxadan qaytariladi
 - Chat sarlavhasini bosganda profil oynasi: katta rasm, holati, qo'ng'iroq tugmalari; guruhda a'zolar ro'yxati
@@ -67,6 +68,7 @@ Neon'ni ulash:
 - Bir ism bir nechta qurilmada ochiq bo'lsa, xabar hammasiga boradi (`devices`).
 
 ## Kalkulyator
+- Natijasi 2027 chiqadigan istalgan amal hisoblanganda (= bosilganda) suhbat ochiladi: masalan `2000+27`, `4054÷2`, `3000−973`. Faqat `2027` terib = bosish ochmaydi. Eski maxsus amal ham ishlaydi.
 - Misoldagi raqamga tegilsa, kursor o'sha yerga qo'yiladi: ⌫ o'sha raqamni o'chiradi, yangi raqam o'sha yerga yoziladi. `calc.js` o'zgarsa, `index.html` va `sw.js` dagi `?v=` raqamini oshiring.
 - `public/calc.js`: tugma barmoq tekkan zahoti ishlaydi, titraydi; ⌫ ni bosib tursa hammasi tozalanadi; uzun misolda shrift kichrayadi.
 - `public/sw.js` (Service Worker): ilova fayllari telefonda saqlanadi, shuning uchun Render bepul tarifida server uxlab yotganda ham kalkulyator darhol ochiladi. Yangi versiya orqada yuklanadi va keyingi ochilishda ko'rinadi. Ilova fayllari ro'yxati o'zgarsa, `CACHE` nomini oshiring (`public/sw.js`).
@@ -86,9 +88,9 @@ Stiker paneli: yuqorida rasmli bo'limlar (⭐ sevimlilar, 👤 mening stikerlari
 ## Socket hodisalari
 Klient → server: `register` (`name`, `password`, `pin` yoki `newPin`, `token`, `v: 2`), `open_direct`, `create_group`, `history`, `send_message`, `edit_message`, `mark_read`, `get_library`, `set_start`, `set_file`, `set_finish`, `set_delete`, `has_pack`, `save_pack`, `get_pack`, `call_invite`, `call_accept`, `call_reject`, `call_end`, `call_signal`.
 
-Klient → server (yangi): `logout`, `change_pin`, `reset_pin` (faqat ADMINS), `pin_message` (`msgId: null` — olib tashlash), `typing`, `delete_message`, `react`, `search`, `set_avatar`, `set_chat_bg`, `get_chat_bg`, `set_chat_avatar`, `call_resume`.
+Klient → server (yangi): `logout`, `change_pin`, `reset_pin` (faqat ADMINS), `pin_message` (`msgId: null` — olib tashlash), `typing`, `delete_message`, `react`, `search`, `set_avatar`, `set_chat_bg`, `get_chat_bg`, `set_chat_avatar`, `call_resume`, `wp_add` (`chatId`, `image`), `wp_delete` (`chatId`, `id`).
 
-Server → klient: `users`, `chat_added`, `message`, `message_edited`, `message_deleted`, `message_reacted`, `typing`, `chat_bg`, `messages_read`, `library_changed`, `call_incoming`, `call_accepted`, `call_rejected`, `call_ended` (`reason`: `timeout`, `lost`), `call_signal`, `call_peer_lost`, `call_peer_back`, `chat_avatar`, `message_pinned`, `session_ended` (`reason`: `pin_changed`, `pin_reset`).
+Server → klient: `users`, `chat_added`, `message`, `message_edited`, `message_deleted`, `message_reacted`, `typing`, `chat_bg`, `messages_read`, `library_changed`, `call_incoming`, `call_accepted`, `call_rejected`, `call_ended` (`reason`: `timeout`, `lost`), `call_signal`, `call_peer_lost`, `call_peer_back`, `chat_avatar`, `chat_wp` (`chatId`, `wp` — rasm id'lari tartib bilan), `message_pinned`, `session_ended` (`reason`: `pin_changed`, `pin_reset`).
 
 `register` javobi: `needPassword`, `needPin` yoki `setPin` (qaysi maydon kerak), muvaffaqiyatda `token` (yangi kalit) va `admin`.
 

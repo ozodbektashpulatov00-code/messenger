@@ -1,7 +1,8 @@
-// Oddiy kalkulyator. Maxsus amal terilganda Calc.onUnlock chaqiriladi.
+// Oddiy kalkulyator. Natijasi 2027 bo'lgan amal hisoblanganda (yoki eski maxsus amal terilganda) Calc.onUnlock chaqiriladi.
 // Saytda ham, Android ilovada ham shu bitta fayl ishlatiladi.
 (() => {
   const CODE = '1ivh1daev5r'; // amalning o'zi emas, undan olingan raqam
+  const UNLOCK_RESULT = '2027'; // natijasi shu son chiqqan istalgan amal (= bosilganda) suhbatni ochadi
   const hash = (str) => {
     let a = 0xdeadbeef, b = 0x41c6ce57;
     for (const ch of str) {
@@ -130,10 +131,14 @@
       if (v === null) return;
       if (!Number.isFinite(v)) { expr = ''; cur = 0; done = false; return show("Nolga bo'lib bo'lmaydi", ''); }
       const before = pretty(expr);
+      const isOp = /[-+*/%]/.test(expr.slice(1)); // haqiqiy amal (shunchaki 2027 terib = bosilmagan)
       expr = clean(v);
       cur = expr.length;
       done = true;
-      return show(grouped(expr), before);
+      show(grouped(expr), before);
+      // Istalgan amal natijasi 2027 bo'lsa — suhbatga o'tiladi (masalan 2000+27, 4054/2)
+      if (isOp && expr === UNLOCK_RESULT) setTimeout(() => { if (done && expr === UNLOCK_RESULT) api.onUnlock(); }, 350);
+      return;
     } else if (/[0-9.]/.test(k)) {
       if (done) left = '';
       const last = left.match(/[\d.]*$/)[0];
