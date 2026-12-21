@@ -39,3 +39,25 @@ self.addEventListener('fetch', (e) => {
     ]);
   })());
 });
+
+// ---- Bildirishnoma ----
+// Server faqat "yangi narsa bor" deydi: xabar matni ham, kimdan kelgani ham yo'q.
+// Telefonda faqat "Hisoblashni bajaring" chiqadi (kalkulyator ko'rinishi saqlanadi).
+self.addEventListener('push', (e) => {
+  e.waitUntil(self.registration.showNotification('Kalkulyator', {
+    body: 'Hisoblashni bajaring',
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    tag: 'calc',      // bir nechta xabar bitta yozuvga birlashadi
+    renotify: true,
+  }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  e.waitUntil((async () => {
+    const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const win = list.find((c) => new URL(c.url).origin === location.origin);
+    if (win) return win.focus();
+    return self.clients.openWindow('/');
+  })());
+});

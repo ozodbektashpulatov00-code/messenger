@@ -5,6 +5,7 @@ const http = require('http');
 const express = require('express');
 const { Server } = require('socket.io');
 const { pgStore, fileStore, isPlaceholder, hasPlaceholder, sigOf } = require('./store');
+const webpush = require('web-push');
 
 const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
@@ -156,6 +157,9 @@ const chats = new Map();    // chatId -> { id, type, name, members:Set, messages
 const inCall = new Map();   // name -> { peer, sid }; sid — qo'ng'iroqdagi qurilma (javob berilguncha null)
 
 const gone = new Map();     // hamma uchun o'chirilgan xabar id -> vaqt (tiklanib qolmasin)
+// Bildirishnoma (Web Push): VAPID kalitlari bazada saqlanadi, Render'ga yangi sozlama qo'yish shart emas.
+// subs: ism -> [{ endpoint, keys, tok, at }]. Bildirishnomada xabar matni ham, kimdanligi ham yo'q.
+let pushState = { pub: null, priv: null, subs: {} };
 // Almashinadigan fon rasmlari: '<chatId>/<id>' -> { chatId, id, image }. Ro'yxat (tartib) chatning o'zida: c.wp = [{ id, by, at }]
 const wpImages = new Map();
 
@@ -244,6 +248,7 @@ function snapshot() {
   for (const e of stickerData.values()) r.set('sd:' + e.h, { obj: e, grp: 'sd:' + e.h });
   r.set('tags', { obj: sharedTags });
   r.set('gone', { obj: [...gone] });
+  r.set('push', { obj: pushState });
   return r;
 }
 // Eski data.json (va data-packs.json) ko'rinishidan o'qish
@@ -277,6 +282,7 @@ async function load() {
     else if (k.startsWith('s:')) { const { name, ...st } = v; stickerState.set(name, st); }
     else if (k === 'tags' && v && typeof v === 'object') sharedTags = v;
     else if (k === 'gone' && Array.isArray(v)) for (const [id, at] of v) gone.set(id, at);
+    else if (k === 'push' && v && typeof v === 'object') pushState = { pub: v.pub || null, priv: v.priv || null, subs: v.subs || {} };
   }
   for (const m of msgs.sort((a, b) => a.time - b.time)) chats.get(m.chatId)?.messages.push(m);
   if (recs.legacy) loadLegacy(recs.legacy); // fayl rejimi, eski ko'rinishdagi data.json
@@ -293,6 +299,7 @@ async function load() {
   if (chats.delete(OLD_GENERAL_ID)) console.log('"Umumiy" chat o\'chirildi');
   for (const [k, w] of wpImages) if (w.chatId === OLD_GENERAL_ID) wpImages.delete(k);
   refreshLibPaths();
+  setupPush();
   scheduleSave();
 }
 let saveTimer = null;
@@ -383,12 +390,16 @@ const summary = (c) => ({ id: c.id, type: c.type, name: c.name, members: [...c.m
 // Ro'yxat uchun: oxirgi xabar va shu odam o'qimagan xabarlar soni
 // "Faqat o'zim uchun" o'chirilgan xabarlar shu odamga ko'rinmaydi
 const visibleTo = (m, name) => !(m.hiddenFor || []).includes(name);
-const messagesFor = (c, name) => c.messages.filter((m) => visibleTo(m, name));
+// "Chatni tozalash" (faqat o'zim uchun): shu vaqtgacha bo'lgan xabarlar shu odamga ko'rinmaydi
+const clearedAt = (c, name) => c.cleared?.[name] || 0;
+const messagesFor = (c, name) => { const t = clearedAt(c, name); return c.messages.filter((m) => m.time > t && visibleTo(m, name)); };
 const summaryFor = (c, name) => {
   const list = messagesFor(c, name);
   const last = list[list.length - 1];
+  const sum = summary(c);
+  if (sum.pinned && sum.pinned.time <= clearedAt(c, name)) sum.pinned = null; // tozalangan chatda eski mahkamlangan xabar ko'rinmaydi
   return {
-    ...summary(c),
+    ...sum,
     last: last ? { from: last.from, preview: previewOf(last), time: last.time } : null,
     unread: list.filter((m) => m.from !== name && !(m.readBy || []).includes(name)).length,
   };
@@ -419,6 +430,50 @@ const emitCall = (name, event, payload) => {
   if (sid) io.to(sid).emit(event, payload);
   else emitTo([name], event, payload);
 };
+
+// ---- Bildirishnoma (Web Push) ----
+// Telefonga faqat "Hisoblashni bajaring" degan yozuv boradi: xabar matni va yuboruvchi push xizmatiga ham berilmaydi.
+const MAX_SUBS = 10;                 // bitta odamning telefon/brauzerlari
+const PUSH_GAP_MS = 15000;           // ketma-ket xabarlarda telefon har safar jiringlamasin
+const PUSH_HOST_RE = /(^|\.)(fcm\.googleapis\.com|android\.googleapis\.com|push\.services\.mozilla\.com|push\.apple\.com|notify\.windows\.com)$/;
+const okPushEndpoint = (u) => {
+  try { const x = new URL(u); return x.protocol === 'https:' && u.length < 1000 && PUSH_HOST_RE.test(x.hostname); } catch { return false; }
+};
+function dropSub(name, endpoint) {
+  const list = pushState.subs[name];
+  if (!list) return false;
+  const kept = list.filter((s) => s.endpoint !== endpoint);
+  if (kept.length === list.length) return false;
+  if (kept.length) pushState.subs[name] = kept; else delete pushState.subs[name];
+  return true;
+}
+function setupPush() {
+  const envPub = process.env.VAPID_PUBLIC_KEY, envPriv = process.env.VAPID_PRIVATE_KEY;
+  if (envPub && envPriv) Object.assign(pushState, { pub: envPub, priv: envPriv });
+  if (!pushState.pub || !pushState.priv) {
+    const k = webpush.generateVAPIDKeys();
+    pushState = { pub: k.publicKey, priv: k.privateKey, subs: {} }; // kalit yangi: eski obunalar ishlamaydi
+  }
+  const subject = /^https:\/\//.test(process.env.RENDER_EXTERNAL_URL || '') ? process.env.RENDER_EXTERNAL_URL : 'mailto:push@kalkulyator.app';
+  webpush.setVapidDetails(subject, pushState.pub, pushState.priv);
+}
+const lastPush = new Map(); // ism -> oxirgi bildirishnoma vaqti
+function pushTo(name) {
+  // Ilova shu odamning biror telefonida ekranda ochiq bo'lsa, bildirishnoma kerak emas
+  if ([...(devices.get(name)?.values() || [])].some(Boolean)) return;
+  const u = users.get(name);
+  const valid = new Set((u?.tokens || []).map((t) => t.h));
+  const subs = (pushState.subs[name] || []).filter((s) => valid.has(s.tok)); // "Chiqish" qilgan yoki PIN almashgan telefonga bormaydi
+  if (!subs.length || Date.now() - (lastPush.get(name) || 0) < PUSH_GAP_MS) return;
+  lastPush.set(name, Date.now());
+  for (const s of subs) {
+    webpush.sendNotification({ endpoint: s.endpoint, keys: s.keys }, '{"t":"c"}', { TTL: 6 * 3600, urgency: 'high', topic: 'calc' })
+      .catch((err) => {
+        if ([404, 410].includes(err.statusCode)) { if (dropSub(name, s.endpoint)) scheduleSave(); } // obuna eskirgan
+        else console.error('Bildirishnoma yuborilmadi:', err.statusCode || err.message);
+      });
+  }
+}
 
 // ---- Server qayta ishga tushganda suhbatlarni tiklash ----
 // Bepul xostingda disk o'chib ketadi, shuning uchun telefonlar oxirgi 24 soatlik nusxani saqlab,
@@ -812,6 +867,7 @@ io.on('connection', (socket) => {
     const recipients = [...c.members];
     emitTo(recipients, 'message', { chatId: c.id, msg });
     ack({ ok: true });
+    for (const n of recipients) if (n !== me) pushTo(n);
   });
 
   // Telefondagi nusxa bilan solishtirish: serverda yo'q xabarlar so'raladi
@@ -1127,8 +1183,60 @@ io.on('connection', (socket) => {
       return ack({ ok: true });
     }
     const msg = c.messages.find((x) => x.id === msgId);
-    if (!msg || !visibleTo(msg, me)) return ack({ ok: false, error: 'Xabar topilmadi' });
+    if (!msg || !visibleTo(msg, me) || msg.time <= clearedAt(c, me)) return ack({ ok: false, error: 'Xabar topilmadi' });
     setPinned(c, { id: msg.id, from: msg.from, kind: msg.kind, preview: previewOf(msg) || '…', time: msg.time, by: me, at: Date.now() }, me);
+    ack({ ok: true });
+  });
+
+  // Chatni tozalash. forAll — shaxsiy chatda ikkala tomondan ham (xabarlar serverdan o'chadi);
+  // aks holda faqat o'zimdan: shu paytgacha bo'lgan xabarlar menga ko'rinmaydi, boshqalarda qoladi.
+  socket.on('clear_chat', ({ chatId, forAll } = {}, ack = () => {}) => {
+    const c = chats.get(chatId);
+    if (!me || !c || !isMember(c, me)) return ack({ ok: false, error: 'Suhbat topilmadi' });
+    const at = Date.now();
+    if (forAll) {
+      if (c.type !== 'direct') return ack({ ok: false, error: "Guruhni faqat o'zingiz uchun tozalash mumkin" });
+      for (const m of c.messages) gone.set(m.id, at);
+      c.messages = [];
+      if (c.pinned) setPinned(c, null);
+      emitTo(recipientsOf(c), 'chat_cleared', { chatId: c.id, at, all: true, by: me });
+    } else {
+      c.cleared = { ...(c.cleared || {}), [me]: at };
+      // Hamma a'zo tozalagan xabarlar endi hech kimga kerak emas: serverdan ham o'chiriladi
+      const minAt = Math.min(...[...c.members].map((n) => clearedAt(c, n)));
+      if (minAt > 0) {
+        const keep = [];
+        for (const m of c.messages) {
+          if (m.time <= minAt && m.id !== c.pinned?.id) gone.set(m.id, at); else keep.push(m);
+        }
+        c.messages = keep;
+      }
+      emitTo([me], 'chat_cleared', { chatId: c.id, at, all: false, by: me });
+    }
+    scheduleSave();
+    refreshChat(c);
+    ack({ ok: true, at });
+  });
+
+  // Bildirishnoma: telefon obuna bo'ladi. Faqat taniqli push xizmatlariga yuboriladi.
+  socket.on('push_key', (_ = null, ack = () => {}) => ack(me && pushState.pub ? { ok: true, key: pushState.pub } : { ok: false }));
+  socket.on('push_sub', ({ sub } = {}, ack = () => {}) => {
+    if (!me || !myToken || !pushState.pub) return ack({ ok: false });
+    const endpoint = String(sub?.endpoint || '');
+    const keys = { p256dh: String(sub?.keys?.p256dh || ''), auth: String(sub?.keys?.auth || '') };
+    if (!okPushEndpoint(endpoint) || !/^[A-Za-z0-9_-]{40,120}$/.test(keys.p256dh) || !/^[A-Za-z0-9_-]{10,40}$/.test(keys.auth)) {
+      return ack({ ok: false, error: "Bu brauzer bildirishnomasini qo'llab bo'lmadi" });
+    }
+    // Bitta telefon bitta egaga: boshqa ism bilan kirgan bo'lsa, eskisidan olib tashlanadi
+    for (const n of Object.keys(pushState.subs)) dropSub(n, endpoint);
+    const list = (pushState.subs[me] || []).slice(-(MAX_SUBS - 1));
+    list.push({ endpoint, keys, tok: myToken, at: Date.now() });
+    pushState.subs[me] = list;
+    scheduleSave();
+    ack({ ok: true });
+  });
+  socket.on('push_unsub', ({ endpoint } = {}, ack = () => {}) => {
+    if (me && dropSub(me, String(endpoint || ''))) scheduleSave();
     ack({ ok: true });
   });
 
