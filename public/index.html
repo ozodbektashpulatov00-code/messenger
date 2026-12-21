@@ -213,6 +213,9 @@ input:not([type=range]):focus{border-color:var(--accent)}
 .set-grid .thumb{width:66px;height:66px;object-fit:contain;display:block;margin:auto}
 .set-actions{display:flex;gap:8px;flex:none}
 .set-actions button{flex:1}
+.set-tools{display:flex;gap:6px;flex:none}
+.set-tools button{padding:8px 11px}
+.set-add{flex:none;width:100%;padding:14px 16px;font-size:16px}
 #setupBox label,.lbl{font-size:13px;font-weight:600;color:var(--muted)}
 .seg{display:flex;gap:4px;background:var(--panel2);border-radius:14px;padding:4px}
 .seg button{flex:1;background:none;color:var(--text);font-weight:500;padding:9px}
@@ -520,13 +523,15 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
 <!-- Stiker to'plami (stikerni bosganda) -->
 <div id="setBox" class="sheet">
   <div class="card">
-    <div class="set-head"><h3 id="setTitle"></h3><button id="setClose" class="gray">✕</button></div>
-    <div id="setGrid" class="set-grid"></div>
-    <div class="set-actions">
-      <button id="setAdd"></button>
-      <button id="setShare" class="gray">📤 Ulashish</button>
-      <button id="setReply" class="gray">↩️ Javob</button>
+    <div class="set-head"><h3 id="setTitle"></h3>
+      <div class="set-tools">
+        <button id="setReply" class="gray" title="Javob yozish" aria-label="Javob yozish">↩️</button>
+        <button id="setShare" class="gray" title="To'plamni ulashish" aria-label="To'plamni ulashish">📤</button>
+        <button id="setClose" class="gray" aria-label="Yopish">✕</button>
+      </div>
     </div>
+    <div id="setGrid" class="set-grid"></div>
+    <button id="setAdd" class="set-add"></button>
   </div>
 </div>
 
@@ -3332,6 +3337,8 @@ async function openSetView(m) {
     const res = await emitAsync('get_pack', { id: m.packRef.id });
     if (res && res.ok) set = res.pack;
   }
+  // To'plam ma'lumoti yo'q yoki eskirgan bo'lsa (masalan oxirgilardan yuborilgan) — stiker qaysi to'plamdaligi qidiriladi
+  if (!set && m.image) set = library.find((p) => p.stickers.includes(m.image)) || null;
   if (!set && m.from === me) set = await setForSticker(m.image);
   const single = !set;
   if (single) set = { id: `one:${m.id}`, name: 'Stiker', stickers: [m.image] };
@@ -3351,13 +3358,13 @@ async function openSetView(m) {
   if (inLib) {
     const paint = () => {
       add.disabled = setVisible(set);
-      add.textContent = add.disabled ? "✓ To'plam sizda bor" : "＋ To'plamni o'zimga qo'shish";
+      add.textContent = add.disabled ? "✓ Bu to'plam stikerlaringizda bor" : `＋ ${set.stickers.length} ta stikerni qo'shish`;
     };
     paint();
-    add.onclick = async () => { await addSet(set); paint(); };
+    add.onclick = async () => { await addSet(set); paint(); notice(`✓ «${set.name}» stikerlaringizga qo'shildi`); };
   } else {
     add.disabled = false;
-    add.textContent = "＋ Stikerlarimga qo'shish";
+    add.textContent = `＋ ${set.stickers.length} ta stikerni qo'shish`;
     add.onclick = () => installPack(set, add);
     if (m.from !== me) refreshPackBtn(add, set);
   }
@@ -3482,7 +3489,7 @@ async function refreshPackBtn(btn, p) {
   const have = new Set(await loadMyStickers());
   const missing = p.stickers.filter((s) => !have.has(s)).length;
   btn.disabled = missing === 0;
-  btn.textContent = missing ? `＋ Stikerlarimga qo'shish (${missing})` : "✓ Qo'shilgan";
+  btn.textContent = missing ? `＋ ${missing} ta stikerni qo'shish` : "✓ Stikerlaringizda bor";
 }
 
 async function installPack(p, btn) {
