@@ -126,7 +126,11 @@ const userBytes = () => userSets.reduce((n, s) => n + (s.bytes || 0), 0);
 // To'plam fayllarini diskdan va bazadan o'chiradi
 function removeSetFiles(set) {
   fs.rmSync(path.join(LIB_DIR, set.id.slice(4)), { recursive: true, force: true });
-  for (const p of set.stickers) store.delBlobs(`f:${set.id.slice(4)}/${path.basename(p)}`).catch(() => {});
+  const mine = (p) => p.startsWith(`/lib/${set.id.slice(4)}/`);
+  const kept = Object.keys(keptFiles).filter(mine);
+  for (const p of [...set.stickers, ...kept]) store.delBlobs(`f:${set.id.slice(4)}/${path.basename(p)}`).catch(() => {});
+  for (const p of kept) delete keptFiles[p];
+  for (const p of Object.keys(sentStickers).filter(mine)) delete sentStickers[p];
 }
 // To'plam almashtirilganda hammaning tartibi, yashirgan va qo'shgan ro'yxatida eski id yangisiga almashadi
 function renameSetInPrefs(oldId, newId) {
@@ -152,40 +156,24 @@ function saveUserSets(quiet = false) {
   if (!quiet) io.emit('library_changed');
 }
 
-// To'plamdan olib tashlangan, lekin chatda yuborilgani (yoki fonda turgani) bor stikerlar: manzil -> vaqt.
-// Fayli o'chirilmaydi, shunda eski xabarlar buzilmaydi; hech qayerda qolmagach pruneKeptFiles o'chiradi.
+// Chatda yuborilgan (yoki fonda turgan) stiker to'plamdan olib tashlansa ham, fayli o'chirilmaydi: eski xabarlar buzilmasin.
+// sentStickers: chatga yuborilgan yuklama stikerlar (manzil -> 1). Xabarlarning o'zidan qidirilmaydi, chunki eskilari xotirada bo'lmasligi mumkin.
+// keptFiles: to'plamdan olib tashlangan, lekin saqlab qolinganlar (manzil -> vaqt). To'plamning o'zi o'chirilganda ular ham o'chadi.
+let sentStickers = {};
 let keptFiles = {};
+function markSent(p) {
+  if (typeof p === 'string' && p.startsWith('/lib/u') && !Object.hasOwn(sentStickers, p)) { sentStickers[p] = 1; scheduleSave(); }
+}
+const markSentMsg = (m) => { if (m.kind === 'sticker') markSent(m.image); else if (m.kind === 'pack' && m.pack?.lib) m.pack.stickers.slice(0, 4).forEach(markSent); };
 const setDir = (set) => set.id.slice(4); // 'lib:u...' -> 'u...'
 const fileNo = (p) => Number(path.basename(p).slice(0, 3)) || 0;
 const setNameKey = (name) => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
-function stickersInUse() {
-  const used = new Set();
-  for (const c of chats.values()) {
-    if (c.bg?.sticker) used.add(c.bg.sticker);
-    for (const m of c.messages) {
-      if (m.kind === 'sticker' && typeof m.image === 'string' && m.image.startsWith('/lib/')) used.add(m.image);
-      if (m.kind === 'pack' && m.pack?.lib) for (const p of m.pack.stickers) used.add(p);
-    }
-  }
-  return used;
-}
+const stickerInUse = (p) => Object.hasOwn(sentStickers, p) || [...chats.values()].some((c) => c.bg?.sticker === p);
 function deleteStickerFile(p) {
   const [, , dir, file] = p.split('/');
   fs.rmSync(path.join(LIB_DIR, dir, file), { force: true });
   store.delBlobs(`f:${dir}/${file}`).catch(() => {});
 }
-function pruneKeptFiles() {
-  const list = Object.keys(keptFiles);
-  if (!list.length) return;
-  const used = stickersInUse();
-  for (const p of list) {
-    if (used.has(p)) continue;
-    delete keptFiles[p];
-    if (!libPaths.has(p)) deleteStickerFile(p);
-    scheduleSave();
-  }
-}
-
 const users = new Map();    // name -> { name, lastSeen, avatar }
 const devices = new Map();  // name -> Map(socketId -> ekranda turibdimi); bir ism bir nechta qurilmada ochiq bo'lishi mumkin
 const chats = new Map();    // chatId -> { id, type, name, members:Set, messages:[] }
@@ -283,7 +271,7 @@ function snapshot() {
   for (const [name, st] of stickerState) r.set('s:' + name, { obj: { ...st, name } });
   for (const e of stickerData.values()) r.set('sd:' + e.h, { obj: e, grp: 'sd:' + e.h });
   r.set('tags', { obj: sharedTags });
-  r.set('kept', { obj: keptFiles });
+  r.set('kept', { obj: { files: keptFiles, sent: sentStickers } });
   r.set('gone', { obj: [...gone] });
   r.set('push', { obj: pushState });
   return r;
@@ -318,7 +306,7 @@ async function load() {
     else if (k.startsWith('sd:')) stickerData.set(v.h, v);
     else if (k.startsWith('s:')) { const { name, ...st } = v; stickerState.set(name, st); }
     else if (k === 'tags' && v && typeof v === 'object') sharedTags = v;
-    else if (k === 'kept' && v && typeof v === 'object') keptFiles = v;
+    else if (k === 'kept' && v && typeof v === 'object') { keptFiles = v.files || {}; sentStickers = v.sent || {}; }
     else if (k === 'gone' && Array.isArray(v)) for (const [id, at] of v) gone.set(id, at);
     else if (k === 'push' && v && typeof v === 'object') pushState = { pub: v.pub || null, priv: v.priv || null, subs: v.subs || {} };
   }
@@ -327,6 +315,7 @@ async function load() {
   else if (!recs.size && store.kind === 'postgres' && fs.existsSync(DATA_FILE)) { // baza endi ulandi: diskdagi eski ma'lumot ko'chiriladi
     try { loadLegacy(JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'))); console.log("data.json bazaga ko'chirildi"); } catch { /* buzilgan */ }
   }
+  for (const c of chats.values()) c.messages.forEach(markSentMsg);
   // Eski ma'lumotda vaqt yo'q: oxirgi xabar vaqti olinadi
   for (const c of chats.values()) for (const m of c.messages) {
     const u = users.get(m.from) || { name: m.from, lastSeen: 0 };
@@ -416,7 +405,6 @@ function pruneOldMessages() {
   }
   if (packsChanged) savePackStore();
   pruneStickerData();
-  pruneKeptFiles();
 }
 setInterval(pruneOldMessages, 10 * 60 * 1000).unref();
 
@@ -622,6 +610,7 @@ function buildContent(m, restoring = false) {
       if (typeof m.image === 'string') {
         const fromLibrary = libPaths.has(m.image) || Object.hasOwn(keptFiles, m.image);
         if (!fromLibrary && (!STICKER_RE.test(m.image) || m.image.length > MAX_IMAGE_CHARS)) return null;
+        if (fromLibrary) markSent(m.image);
         const content = { image: m.image };
         if (m.packRef && m.packRef.id) {
           content.packRef = { id: String(m.packRef.id).slice(0, 60), name: String(m.packRef.name || '').slice(0, 40) };
@@ -636,6 +625,7 @@ function buildContent(m, restoring = false) {
     case 'pack': {
       // Serverdagi to'plamni ulashish: faqat havolasi yuboriladi, do'st bir bosishda o'ziga qo'shadi
       const lib = m.pack && typeof m.pack.id === 'string' && m.pack.id.startsWith('lib:') && allSets().find((x) => x.id === m.pack.id);
+      if (lib) lib.stickers.slice(0, 4).forEach(markSent); // kartochkada ko'rinadigan namunalari
       if (lib) return { pack: { id: lib.id, name: lib.name, stickers: lib.stickers.slice(0, MAX_PACK_STICKERS), lib: true } };
       const set = cleanSet(m.pack, MAX_PACK_STICKERS);
       return set ? { pack: set } : null;
@@ -1130,14 +1120,13 @@ io.on('connection', (socket) => {
     if (!set || !Array.isArray(stickers)) return ack({ ok: false });
     const gone = set.stickers.filter((p) => stickers.includes(p)); // faqat shu to'plam fayllari
     const average = Math.round((set.bytes || 0) / set.stickers.length);
-    const used = stickersInUse();
     if (!set.next) set.next = Math.max(MAX_SET_STICKERS, ...set.stickers.map(fileNo));
     for (const p of gone) {
       let size = average; // server qayta ishga tushgan bo'lsa, fayl diskda emas, faqat bazada turadi
       try { size = fs.statSync(path.join(LIB_DIR, setDir(set), path.basename(p))).size; } catch { /* diskda yo'q */ }
       set.bytes = Math.max(0, (set.bytes || 0) - size);
       delete sharedTags[p];
-      if (used.has(p)) keptFiles[p] = Date.now(); // chatda yuborilgan: xabarda ko'rinib tursin
+      if (stickerInUse(p)) keptFiles[p] = Date.now(); // chatda yuborilgan: xabarda ko'rinib tursin
       else deleteStickerFile(p);
     }
     set.stickers = set.stickers.filter((p) => !gone.includes(p));
