@@ -853,16 +853,16 @@ io.on('connection', (socket) => {
     if (!me || !name) return ack({ ok: false, error: "To'plam nomi kerak" });
     if (userSets.length >= MAX_USER_SETS) return ack({ ok: false, error: "To'plamlar soni chegaraga yetdi" });
     dropUpload();
-    upload = { dir: 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, files: [], bytes: 0 };
+    upload = { dir: 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, files: [], bytes: 0, next: 0, reserved: 0 };
     fs.mkdirSync(path.join(LIB_DIR, upload.dir), { recursive: true });
     ack({ ok: true });
   });
   socket.on('set_file', async (data, ack = () => {}) => {
     const { ext, bytes } = data || {};
     if (!upload || !Buffer.isBuffer(bytes) || !Object.hasOwn(SIGNATURES, ext)) return ack({ ok: false });
-    if (upload.files.length >= MAX_SET_STICKERS || bytes.length > MAX_UPLOAD_BYTES
-      || userBytes() + upload.bytes + bytes.length > MAX_USER_BYTES || !SIGNATURES[ext](bytes)) return ack({ ok: false });
-    const file = `${String(upload.files.length + 1).padStart(3, '0')}.${ext}`; // nomni server beradi
+    if (upload.next >= MAX_SET_STICKERS || bytes.length > MAX_UPLOAD_BYTES
+      || userBytes() + upload.bytes + upload.reserved + bytes.length > MAX_USER_BYTES || !SIGNATURES[ext](bytes)) return ack({ ok: false });
+    const file = `${String(++upload.next).padStart(3, '0')}.${ext}`; // nomni server beradi
     const up = upload;
     fs.writeFileSync(path.join(LIB_DIR, up.dir, file), bytes);
     // Disk server qayta ishga tushganda o'chadi: nusxa bazaga ham yoziladi
@@ -875,12 +875,46 @@ io.on('connection', (socket) => {
     upload.bytes += bytes.length;
     ack({ ok: true });
   });
+  // Bir nechta faylni bir yo'la qabul qiladi (yuklash tezroq: har fayl uchun alohida kutilmaydi, bazaga bitta so'rov)
+  socket.on('set_files', async (data, ack = () => {}) => {
+    const list = Array.isArray(data?.files) ? data.files.slice(0, 10) : []; // socket.io bitta xabarda 10 tagacha fayl
+    const up = upload;
+    if (!up || !list.length) return ack({ ok: false, results: [] });
+    const results = list.map(() => false);
+    const rows = [];
+    for (let i = 0; i < list.length; i++) {
+      const { ext, bytes } = list[i] || {};
+      if (!Buffer.isBuffer(bytes) || !Object.hasOwn(SIGNATURES, ext) || !SIGNATURES[ext](bytes) || bytes.length > MAX_UPLOAD_BYTES) continue;
+      if (up.next >= MAX_SET_STICKERS || userBytes() + up.bytes + up.reserved + bytes.length > MAX_USER_BYTES) continue;
+      up.next++;
+      up.reserved += bytes.length;
+      const file = `${String(up.next).padStart(3, '0')}.${ext}`; // nomni server beradi, tartib saqlanadi
+      rows.push({ i, file, bytes });
+    }
+    try {
+      await Promise.all(rows.map((r) => fs.promises.writeFile(path.join(LIB_DIR, up.dir, r.file), r.bytes)));
+      // Disk server qayta ishga tushganda o'chadi: nusxa bazaga ham yoziladi
+      await store.putBlobs(rows.map((r) => [`f:${up.dir}/${r.file}`, ['b64'], r.bytes.toString('base64')]));
+    } catch (err) {
+      console.error('Stikerlar saqlanmadi:', err.message);
+      for (const r of rows) up.reserved -= r.bytes.length;
+      return ack({ ok: false, results });
+    }
+    for (const r of rows) {
+      up.reserved -= r.bytes.length;
+      if (upload !== up) continue;
+      up.files.push(`/lib/${up.dir}/${r.file}`);
+      up.bytes += r.bytes.length;
+      results[r.i] = true;
+    }
+    ack({ ok: upload === up, results });
+  });
   socket.on('set_finish', (data, ack = () => {}) => {
     if (!upload || upload.files.length === 0) {
       dropUpload();
       return ack({ ok: false, error: 'Yaroqli stiker fayli topilmadi' });
     }
-    const set = { id: `lib:${upload.dir}`, name: upload.name, owner: me, stickers: upload.files, bytes: upload.bytes };
+    const set = { id: `lib:${upload.dir}`, name: upload.name, owner: me, stickers: [...upload.files].sort(), bytes: upload.bytes };
     userSets.push(set);
     upload = null;
     saveUserSets();
