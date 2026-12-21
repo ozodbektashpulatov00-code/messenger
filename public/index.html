@@ -113,6 +113,30 @@ input:not([type=range]):focus{border-color:var(--accent)}
 .edited{margin-right:6px}
 .tick{margin-left:4px;font-size:12px}
 .tick.read{color:var(--accent);font-weight:700}
+/* Sana belgilari, havolalar, ovoz tezligi, bir nechta xabarni tanlash */
+.day{align-self:center;margin:8px 0 4px;padding:3px 12px;border-radius:12px;font-size:12.5px;font-weight:600;background:color-mix(in srgb,var(--panel) 82%,transparent);color:var(--muted)}
+.msg a{color:inherit;text-decoration:underline;text-underline-offset:2px}
+.msg .media-gone{padding:14px 16px;font-size:14px;opacity:.75}
+.msg img.photo{min-width:90px;min-height:70px}
+.voice{display:flex;align-items:center;gap:6px}
+.voice audio{flex:1;min-width:0}
+.voice .rate{flex:none;min-width:44px;padding:6px 7px;border-radius:12px;font-size:13px;font-weight:700;background:color-mix(in srgb,currentColor 14%,transparent);color:inherit}
+#messages.selecting .msg{position:relative;user-select:none;-webkit-user-select:none}
+#messages.selecting .msg *{pointer-events:none}
+.msg.picked{outline:3px solid var(--accent);outline-offset:1px}
+.msg.picked::before{content:'✓';position:absolute;top:-8px;left:-8px;z-index:2;width:22px;height:22px;border-radius:50%;background:var(--accent);color:var(--accent-ink);font-size:14px;font-weight:700;line-height:22px;text-align:center}
+#downBtn{position:absolute;right:14px;bottom:calc(76px + env(safe-area-inset-bottom));z-index:3;width:44px;height:44px;padding:0;border-radius:50%;background:var(--panel);color:var(--text);border:1px solid var(--line);box-shadow:0 4px 14px rgba(10,5,16,.25);font-size:20px;line-height:1}
+#downBtn[hidden],#main.selecting #downBtn,#main:has(.panel.open) #downBtn{display:none}
+#selBar{display:flex;align-items:center;gap:2px;padding:6px 8px calc(6px + env(safe-area-inset-bottom));background:var(--panel);border-top:1px solid var(--line)}
+#selBar[hidden],#main.selecting #composer{display:none!important}
+#selBar button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 8px;background:none;color:var(--text);font-size:19px;line-height:1.1}
+#selBar button small{font-size:11px;font-weight:500;color:var(--muted)}
+#selBar button:disabled{opacity:.35}
+#selCount{flex:1;font-weight:700;white-space:nowrap}
+.badge.mute{background:var(--muted);color:var(--panel)}
+.item .marks{flex:none;font-size:12px;opacity:.8}
+.ava.saved{background:linear-gradient(140deg,#5aa9f0,#3178c9)!important}
+#profActions{flex-wrap:wrap}
 #empty{margin:auto;color:var(--muted);text-align:center;padding:20px}
 
 #pinBar{display:flex;align-items:center;gap:4px;padding:6px 6px 6px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
@@ -441,6 +465,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
     </div>
     <div id="bgFx" hidden></div>
     <div id="messages"><div id="empty">Chapdan suhbatni tanlang</div></div>
+    <button id="downBtn" aria-label="Oxirgi xabarlarga o'tish" title="Oxirgi xabarlarga o'tish" hidden>↓</button>
 
     <div id="emojiPanel" class="panel"><div class="grid" id="emojiGrid"></div></div>
     <div id="stickerPanel" class="panel">
@@ -489,6 +514,14 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
       <div id="ctxActions"></div>
     </div>
 
+    <div id="selBar" hidden>
+      <button id="selCancel" aria-label="Bekor qilish">✕<small>Bekor</small></button>
+      <span id="selCount"></span>
+      <button id="selCopy">📋<small>Nusxa</small></button>
+      <button id="selSave">🔖<small>Saqlash</small></button>
+      <button id="selFwd">↪️<small>Uzatish</small></button>
+      <button id="selDel">🗑<small>O'chirish</small></button>
+    </div>
     <div id="stkSuggest" hidden></div>
     <div id="composer">
       <button id="attachBtn" class="icon-btn" aria-label="Rasm yoki video yuborish" title="Rasm yoki video"><svg class="ic" aria-hidden="true"><use href="#i-clip"/></svg></button>
@@ -716,6 +749,9 @@ let users = [];
 let chats = [];
 let currentChat = null;
 const messages = {};
+const older = {};     // chatId -> { more: serverda bundan eskisi ham bor, newer: pastda davomi bor (juda eski joyga o'tilgan), busy }
+const PAGE = 60;      // chat ochilganda va tepaga surilganda bir yo'la olinadigan xabarlar
+let tops = [], mutes = []; // ro'yxat tepasiga mahkamlangan va ovozi o'chirilgan chatlar (serverda saqlanadi)
 let mode = null;      // { type: 'reply' | 'edit', msg }
 let draft = '';       // tahrirlash boshlanishidan oldingi matn
 
@@ -773,6 +809,8 @@ function rememberLogin(res) {
   localStorage.setItem('name', res.name);
   if (res.token) localStorage.setItem('tok', res.token);
   isAdmin = !!res.admin;
+  tops = res.tops || [];
+  mutes = res.mutes || [];
   setPinMode(null);
 }
 
@@ -876,6 +914,16 @@ function chatTitle(c) {
   if (!c) return '';
   return c.type === 'direct' ? c.members.find((m) => m !== me) : c.name;
 }
+const isSaved = (c) => c?.type === 'saved'; // "Saqlangan xabarlar": faqat o'zim ko'radigan chat
+const savedAva = (el) => { el.className = 'ava saved'; el.textContent = '🔖'; el.style.backgroundImage = ''; return el; };
+const chatAvaEl = (c, online = false) => (isSaved(c) ? savedAva(avaEl(c.name, false, null))
+  : avaEl(chatTitle(c), online, c.type === 'direct' ? undefined : c.avatar || null));
+// Tepaga mahkamlanganlar o'z tartibida, qolganlari oxirgi xabar vaqti bo'yicha
+const chatOrder = (list) => [...list].sort((a, b) => {
+  const x = tops.indexOf(a.id), y = tops.indexOf(b.id);
+  if (x >= 0 || y >= 0) return (x < 0 ? 1e9 : x) - (y < 0 ? 1e9 : y);
+  return (b.last?.time || 0) - (a.last?.time || 0) || isSaved(a) - isSaved(b);
+});
 // Ismga qarab doimiy rangli belgi
 function avaEl(name, online = false, image) {
   const d = document.createElement('div');
@@ -916,8 +964,25 @@ function notifyTyping() {
   socket.emit('typing', { chatId: currentChat });
 }
 const isOnline = (name) => users.some((u) => u.name === name && u.online);
+// Kun nomi: Bugun, Kecha, 5-dekabr, 5-dekabr 2025
+const MONTHS = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
+const dayKey = (t) => new Date(t).toDateString();
+function dayText(t) {
+  const d = new Date(t), now = new Date();
+  if (dayKey(t) === now.toDateString()) return 'Bugun';
+  if (dayKey(t) === new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).toDateString()) return 'Kecha';
+  return `${d.getDate()}-${MONTHS[d.getMonth()]}${d.getFullYear() === now.getFullYear() ? '' : ' ' + d.getFullYear()}`;
+}
+// Ro'yxatdagi vaqt: bugungi — soati, eskisi — kuni
+function whenText(t) {
+  const day = dayText(t);
+  if (day === 'Bugun') return hhmm(t);
+  if (day === 'Kecha') return 'kecha';
+  const d = new Date(t), p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getDate())}.${p(d.getMonth() + 1)}${d.getFullYear() === new Date().getFullYear() ? '' : '.' + String(d.getFullYear()).slice(2)}`;
+}
 const hhmm = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-function item({ title, sub, time, unread, active, online, onclick, typing = '', avaName = '', img }) {
+function item({ title, sub, time, unread, active, online, onclick, typing = '', avaName = '', img, saved = false, top: pinnedTop = false, muted = false }) {
   const b = document.createElement('button');
   b.className = 'item' + (active ? ' active' : '');
   const span = (cls, text) => { const s = document.createElement('span'); s.className = cls; s.textContent = text; return s; };
@@ -925,12 +990,13 @@ function item({ title, sub, time, unread, active, online, onclick, typing = '', 
   body.className = 'body';
   const top = document.createElement('div');
   top.className = 'row';
-  top.append(span('name', title), ...(time ? [span('when', hhmm(time))] : []));
+  top.append(span('name', title), ...(muted ? [span('marks', '🔕')] : []), ...(time ? [span('when', whenText(time))] : []));
   const low = document.createElement('div');
   low.className = 'row';
-  low.append(span('last' + (typing ? ' typing' : ''), typing || sub), ...(unread ? [span('badge', unread > 99 ? '99+' : unread)] : []));
+  low.append(span('last' + (typing ? ' typing' : ''), typing || sub), ...(unread ? [span('badge' + (muted ? ' mute' : ''), unread > 99 ? '99+' : unread)] : pinnedTop ? [span('marks', '📌')] : []));
   body.append(top, low);
-  b.append(avaEl(avaName || title, online, img), body);
+  const ava = avaEl(avaName || title, online, saved ? null : img);
+  b.append(saved ? savedAva(ava) : ava, body);
   b.onclick = onclick;
   return b;
 }
@@ -964,9 +1030,22 @@ function popMenu(items, x, y) {
 function chatMenu(c, x, y) {
   const items = [];
   if (c.unread) items.push(["✓ O'qildi deb belgilash", () => markChatRead(c.id)]);
+  const top = tops.includes(c.id), muted = mutes.includes(c.id);
+  items.push([top ? '📌 Tepadan olish' : '📌 Tepaga mahkamlash', () => setChatPref(c.id, { top: !top })]);
+  if (!isSaved(c)) items.push([muted ? '🔔 Ovozini yoqish' : "🔕 Ovozini o'chirish", () => setChatPref(c.id, { mute: !muted })]);
   items.push(['🧹 Chatni tozalash', () => askClearChat(c, x, y)]);
   popMenu(items, x, y);
 }
+// Tepaga mahkamlash va ovozsiz qilish: faqat o'zimga tegishli, hamma telefonlarimda bir xil
+async function setChatPref(chatId, change) {
+  const res = await emitAsync('chat_pref', { chatId, ...change });
+  if (!res?.ok) return alert(res?.error || "Bo'lmadi. Internetni tekshirib, qayta urining.");
+  tops = res.tops; mutes = res.mutes;
+  renderSidebar();
+  notice('top' in change ? (change.top ? '📌 Chat tepaga mahkamlandi' : 'Chat tepadan olindi')
+    : (change.mute ? "🔕 Bu chatdan bildirishnoma kelmaydi" : '🔔 Bildirishnoma yoqildi'));
+}
+socket.on('chat_prefs', (p) => { tops = p.tops || []; mutes = p.mutes || []; renderSidebar(); });
 function markChatRead(chatId) {
   socket.emit('mark_read', { chatId });
   const c = chatOf(chatId);
@@ -975,6 +1054,10 @@ function markChatRead(chatId) {
 // Shaxsiy chatda: faqat o'zim uchun yoki ikkalamiz uchun. Guruhda: faqat o'zim uchun.
 function askClearChat(c, x = innerWidth / 2 - 110, y = innerHeight / 2 - 60) {
   const title = chatTitle(c);
+  if (isSaved(c)) {
+    if (confirm("Saqlangan xabarlarning hammasi o'chirilsinmi? Qaytarib bo'lmaydi.")) clearChat(c.id, false);
+    return;
+  }
   if (c.type !== 'direct') {
     if (confirm(`"${title}" guruhidagi yozishmalar sizdan tozalansinmi? Boshqa a'zolarda qoladi.`)) clearChat(c.id, false);
     return;
@@ -1031,13 +1114,13 @@ function readAsDataURL(blob) {
 function renderSidebar() {
   const cl = $('chatList');
   cl.innerHTML = '';
-  const sorted = [...chats].sort((a, b) => (b.last?.time || 0) - (a.last?.time || 0));
-  sorted.forEach((c) => {
+  chatOrder(chats).forEach((c) => {
     const title = chatTitle(c);
-    const who = c.last && (c.last.from === me ? 'Siz: ' : c.type === 'direct' ? '' : c.last.from + ': ');
+    const who = c.last && (isSaved(c) ? '' : c.last.from === me ? 'Siz: ' : c.type === 'direct' ? '' : c.last.from + ': ');
     cl.appendChild(item({
       title,
-      sub: c.last ? who + c.last.preview : "Hali xabar yo'q",
+      sub: c.last ? who + c.last.preview : isSaved(c) ? "O'zingiz uchun yozuvlar" : "Hali xabar yo'q",
+      saved: isSaved(c), top: tops.includes(c.id), muted: mutes.includes(c.id),
       time: c.last?.time,
       unread: c.unread,
       active: c.id === currentChat,
@@ -1085,9 +1168,9 @@ function renderTopbar() {
   const direct = c.type === 'direct';
   const on = direct && isOnline(title);
   $('chatTitle').textContent = title;
-  $('chatAva').replaceChildren(avaEl(title, false, direct ? undefined : c.avatar || null));
+  $('chatAva').replaceChildren(chatAvaEl(c));
   const typing = typingText(c);
-  $('chatStatus').textContent = typing || (direct ? (on ? 'onlayn' : lastSeenText(title)) : c.members.length ? `${c.members.length} a'zo` : 'hamma uchun');
+  $('chatStatus').textContent = typing || (direct ? (on ? 'onlayn' : lastSeenText(title)) : isSaved(c) ? "faqat siz ko'rasiz" : c.members.length ? `${c.members.length} a'zo` : 'hamma uchun');
   $('chatStatus').className = typing ? 'typing' : on ? 'on' : '';
 }
 
@@ -1099,14 +1182,118 @@ function openDirect(name) {
   });
 }
 
-// Qidiruvdan kelganda shu xabarga o'tib, uni yoritadi
-function focusMsg(msgId) {
-  const el = document.querySelector(`#messages [data-id="${CSS.escape(msgId)}"]`);
+// Shu xabarga o'tib, uni yoritadi. Hali yuklanmagan eski xabar bo'lsa, tarixni o'sha joygacha oladi
+const msgNode = (id) => document.querySelector(`#messages [data-id="${CSS.escape(id)}"]`);
+async function focusMsg(msgId) {
+  const chatId = currentChat;
+  let el = msgNode(msgId);
+  if (!el && (older[chatId]?.more || older[chatId]?.newer) && messages[chatId]?.length) {
+    showBusy('Eski xabarlar yuklanmoqda...');
+    if (older[chatId].newer) { // eski joydan boshqa joyga o'tish
+      const res = await emitAsync('history', { chatId, limit: PAGE, from: msgId });
+      if (res?.ok && !res.missing && chatId === currentChat) { setHistory(chatId, res); renderMessages(false); }
+    } else await loadOlder(chatId, { from: msgId });
+    hideBusy();
+    if (chatId !== currentChat) return;
+    el = msgNode(msgId);
+  }
   if (!el) return notice("Xabar topilmadi (o'chirilgan bo'lishi mumkin)");
+  stickEnd = false;
   el.scrollIntoView({ block: 'center' });
   el.classList.remove('flash');
   void el.offsetWidth;
   el.classList.add('flash');
+}
+
+// ---------- Tarixni bo'lib-bo'lib yuklash ----------
+let stickEnd = true; // pastda turibdi: rasm yuklanib, balandlik o'zgarsa ham pastda qoladi
+const toEnd = () => { const box = $('messages'); stickEnd = true; box.scrollTop = box.scrollHeight; };
+// Ekranda ko'rinib turgan xabar joyidan siljimasin
+function keepPlace(fn) {
+  const box = $('messages');
+  if (stickEnd) { fn(); return toEnd(); }
+  const top = box.getBoundingClientRect().top;
+  const seen = [...box.querySelectorAll('.msg')].find((e) => e.getBoundingClientRect().bottom > top);
+  const id = seen?.dataset.id, was = seen?.getBoundingClientRect().top;
+  fn();
+  const now = id && msgNode(id);
+  if (now) box.scrollTop += now.getBoundingClientRect().top - was;
+}
+async function loadOlder(chatId, extra = {}) {
+  const st = older[chatId], first = messages[chatId]?.[0];
+  if (!st?.more || !first) return;
+  if (st.busy) { await st.busy; if (extra.from) return loadOlder(chatId, extra); return; }
+  st.busy = (async () => {
+    const res = await Promise.race([emitAsync('history', { chatId, limit: PAGE, before: { id: first.id, time: first.time }, ...extra }),
+      new Promise((ok) => setTimeout(ok, 30000, null))]);
+    if (!res?.ok || res.missing || older[chatId] !== st || messages[chatId]?.[0] !== first) return;
+    st.more = res.more;
+    if (res.newer) { // juda uzoq: oraliq yuklanmaydi, o'sha joyning o'zi ko'rsatiladi
+      setHistory(chatId, res);
+      if (chatId === currentChat) renderMessages(false);
+      return;
+    }
+    const have = new Set(messages[chatId].map((m) => m.id));
+    const list = res.messages.filter((m) => !have.has(m.id));
+    messages[chatId] = [...list, ...messages[chatId]];
+    if (chatId !== currentChat || !list.length) return;
+    keepPlace(() => {
+      const box = $('messages');
+      if (box.firstElementChild?.classList.contains('day')) box.firstElementChild.remove(); // kun belgisi qaytadan qo'yiladi
+      box.prepend(msgNodes([...list, first]));
+      msgNode(first.id)?.nextElementSibling?.dataset.id === first.id && msgNode(first.id).remove();
+      sweepAnims();
+    });
+  })().finally(() => { st.busy = null; });
+  await st.busy;
+}
+// Juda eski joydan pastga surganda davomi yuklanadi
+async function loadNewer(chatId) {
+  const st = older[chatId], last = messages[chatId]?.at(-1);
+  if (!st?.newer || !last || st.busy) return;
+  st.busy = (async () => {
+    const res = await Promise.race([emitAsync('history', { chatId, limit: PAGE, after: { id: last.id, time: last.time } }),
+      new Promise((ok) => setTimeout(ok, 30000, null))]);
+    if (!res?.ok || older[chatId] !== st) return;
+    st.newer = !!res.newer;
+    const have = new Set(messages[chatId].map((m) => m.id));
+    const list = res.messages.filter((m) => !have.has(m.id));
+    messages[chatId].push(...list);
+    if (chatId !== currentChat || !list.length) return;
+    const part = msgNodes(list);
+    if (dayKey(last.time) === dayKey(list[0].time)) part.firstElementChild.remove(); // shu kun belgisi bor
+    $('messages').insertBefore(part, $('messages').querySelector('.msg.pending'));
+    sweepAnims();
+    if (!st.newer) markReadNow();
+  })().finally(() => { st.busy = null; });
+  await st.busy;
+}
+// Oxirgi xabarlarga qaytadi
+function toLatest(chatId = currentChat) {
+  if (!older[chatId]?.newer) return toEnd();
+  messages[chatId] = [];
+  older[chatId] = { more: false, newer: false, busy: null };
+  stickEnd = true;
+  reloadHistory(chatId);
+}
+$('downBtn').onclick = () => toLatest();
+// Serverdan kelgan tarixni qo'yadi (chat ochilganda va qayta ulanganda)
+function setHistory(chatId, res) {
+  messages[chatId] = res.messages || [];
+  older[chatId] = { more: !!res.more, newer: !!res.newer, busy: null };
+  cacheMsgs(messages[chatId]);
+}
+// Ochiq chatni qayta oladi: tepaga surib yuklangan eski xabarlar ham, turgan joyi ham saqlanadi
+function reloadHistory(chatId) {
+  if (older[chatId]?.newer) return; // eski joyni o'qiyapti: pastga qaytganda yangilanadi
+  const have = messages[chatId] || [];
+  const more = have.length > PAGE ? { fromTime: have[0].time } : {};
+  socket.emit('history', { chatId, limit: PAGE, ...more }, (h) => {
+    if (!h.ok || chatId !== currentChat) return;
+    setHistory(chatId, h);
+    keepPlace(() => renderMessages());
+    markReadNow();
+  });
 }
 
 // ---------- Mahkamlangan xabar (chat tepasida) ----------
@@ -1132,6 +1319,7 @@ function openChat(id, focusId = null) {
   hideSuggest(); // boshqa suhbatga o'tganda eski stiker tavsiyalari qolmasin
   if (id === currentChat && focusId && messages[id]) return focusMsg(focusId);
   endMode(true);
+  endSelect();
   currentChat = id;
   const c = chatOf(id);
   $('composer').style.display = 'flex';
@@ -1141,12 +1329,15 @@ function openChat(id, focusId = null) {
   closePanels();
   loadChatBg(c);
   renderPinBar();
-  socket.emit('history', id, (res) => {
+  $('messages').innerHTML = '';
+  $('downBtn').hidden = true;
+  stickEnd = true;
+  socket.emit('history', { chatId: id, limit: PAGE, ...(focusId ? { from: focusId } : {}) }, (res) => {
     if (id !== currentChat) return;
-    messages[id] = res.messages || [];
-    cacheMsgs(messages[id]);
+    if (!res.ok && res.error) notice(res.error);
+    setHistory(id, res);
     renderMessages();
-    markReadNow();
+    if (!res.newer) markReadNow();
     if (focusId) focusMsg(focusId);
   });
   renderSidebar();
@@ -1154,6 +1345,8 @@ function openChat(id, focusId = null) {
 function leaveChat() {
   if (recState) finishRec(true);
   endMode(true);
+  endSelect();
+  $('downBtn').hidden = true;
   closePanels();
   $('app').classList.remove('chatopen');
   currentChat = null;
@@ -1299,17 +1492,83 @@ async function fileToSticker(file) {
 }
 
 // ---------- Xabar elementi ----------
-function contentEl(m) {
-  if (m.kind === 'voice') {
-    const a = document.createElement('audio');
-    a.controls = true;
-    a.src = m.audio;
-    return a;
+// Tarixdagi rasm, video va ovoz serverdagi manzildan olinadi: faqat ekranga yaqinlashganda yuklanadi
+const isMediaUrl = (v) => typeof v === 'string' && v.startsWith('/lib/_m/');
+const nearScreen = new IntersectionObserver((entries) => entries.forEach((en) => {
+  if (!en.isIntersecting) return;
+  nearScreen.unobserve(en.target);
+  en.target.src = en.target.dataset.src;
+}), { root: document.getElementById('messages'), rootMargin: '400px 0px' });
+function setMediaSrc(el, src, label) {
+  if (!isMediaUrl(src)) { el.src = src; return; }
+  el.dataset.src = src;
+  el.onerror = () => {
+    const d = document.createElement('div');
+    d.className = 'media-gone';
+    d.textContent = `${label} ochilmadi: internet yo'q yoki muddati (30 kun) tugagan`;
+    (el.closest('.voice,.vnwrap') || el).replaceWith(d);
+  };
+  nearScreen.observe(el);
+}
+// Matndagi havolalar bosiladigan bo'ladi: https://..., www..., sayt.uz
+const LINK_RE = /(?:https?:\/\/|www\.)[^\s<>"]+|(?:[a-z0-9-]+\.)+(?:com|uz|ru|org|net|io|me|app|dev|info|tv|kz|kg|tj|gov|edu|ai|shop|site|online|xyz|be)(?![a-z0-9-])(?:[/?#][^\s<>"]*)?/gi;
+function linkText(text) {
+  const out = document.createElement('div');
+  let at = 0;
+  for (const hit of text.matchAll(LINK_RE)) {
+    let raw = hit[0];
+    if (/[\p{L}\p{N}@._-]/u.test(text[hit.index - 1] || '')) continue; // pochta manzili yoki so'z ichi
+    while (/[.,!?;:'»”…]$/.test(raw) || (raw.endsWith(')') && !raw.includes('('))) raw = raw.slice(0, -1);
+    let url;
+    try { url = new URL(/^https?:\/\//i.test(raw) ? raw : 'https://' + raw); } catch { continue; }
+    const a = document.createElement('a');
+    a.href = url.href;
+    a.textContent = raw;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.draggable = false;
+    a.onclick = (e) => {
+      if (selIds) { e.preventDefault(); return; }
+      e.stopPropagation();
+      if (window.AndroidApp) { e.preventDefault(); location.href = url.href; } // APK uni brauzerda ochadi
+    };
+    out.append(text.slice(at, hit.index), a);
+    at = hit.index + raw.length;
   }
+  out.append(text.slice(at));
+  return out;
+}
+// Ovozli xabar tezligi: 1x -> 1.5x -> 2x, hamma ovozli xabarga birdek qo'llanadi va eslab qolinadi
+const RATES = [1, 1.5, 2];
+let voiceRate = RATES.includes(Number(localStorage.getItem('voiceRate'))) ? Number(localStorage.getItem('voiceRate')) : 1;
+function voiceEl(m) {
+  const box = document.createElement('div');
+  box.className = 'voice';
+  const a = document.createElement('audio');
+  a.controls = true;
+  a.preload = 'metadata';
+  a.onplay = a.onloadedmetadata = () => { a.playbackRate = voiceRate; };
+  const b = document.createElement('button');
+  b.className = 'rate';
+  b.textContent = voiceRate + 'x';
+  b.title = 'Tinglash tezligi';
+  b.setAttribute('aria-label', 'Tinglash tezligi');
+  b.onclick = (e) => {
+    e.stopPropagation();
+    voiceRate = RATES[(RATES.indexOf(voiceRate) + 1) % RATES.length];
+    localStorage.setItem('voiceRate', voiceRate);
+    document.querySelectorAll('.voice .rate').forEach((x) => { x.textContent = voiceRate + 'x'; });
+    document.querySelectorAll('.voice audio').forEach((x) => { x.playbackRate = voiceRate; });
+  };
+  box.append(a, b);
+  setMediaSrc(a, m.audio, '🎙 Ovozli xabar');
+  return box;
+}
+function contentEl(m) {
+  if (m.kind === 'voice') return voiceEl(m);
   if (m.kind === 'vnote') {
     const v = document.createElement('video');
     v.className = 'vnote';
-    v.src = m.video;
     v.playsInline = true;
     v.preload = 'metadata';
     const wrap = document.createElement('div');
@@ -1321,12 +1580,13 @@ function contentEl(m) {
     v.onpause = v.onended = () => wrap.classList.remove('playing');
     wrap.onclick = () => (v.paused ? v.play() : v.pause());
     wrap.append(v, play);
+    setMediaSrc(v, m.video, '⏺ Video');
     return wrap;
   }
   if (m.kind === 'video') {
     const v = document.createElement('video');
     v.className = 'vid';
-    v.src = m.video;
+    setMediaSrc(v, m.video, '🎬 Video');
     v.controls = true;
     v.playsInline = true;
     v.preload = 'metadata';
@@ -1342,7 +1602,7 @@ function contentEl(m) {
   if (m.kind === 'photo') {
     const img = document.createElement('img');
     img.className = 'photo';
-    img.src = m.image;
+    setMediaSrc(img, m.image, '📷 Rasm');
     return img;
   }
   if (m.kind === 'sticker') {
@@ -1352,9 +1612,7 @@ function contentEl(m) {
     s.textContent = m.sticker;
     return s;
   }
-  const t = document.createElement('div');
-  t.textContent = m.text;
-  return t;
+  return linkText(m.text || '');
 }
 
 // Javob (quote) bloki: bosilsa asl xabarga o'tadi
@@ -1370,8 +1628,10 @@ function quoteEl(r) {
   q.append(f, t);
   q.onclick = (e) => {
     e.stopPropagation();
-    const target = document.querySelector(`#messages [data-id="${CSS.escape(r.id)}"]`);
+    if (selIds) return;
+    const target = msgNode(r.id);
     if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    else focusMsg(r.id); // eski xabar: tarix o'sha joygacha yuklanadi
   };
   return q;
 }
@@ -1384,6 +1644,7 @@ function msgEl(m) {
   d.className = 'msg' + (m.from === me ? ' mine' : '') + (bare ? ' bare' : '') + (media ? ' media' : '');
   if (mode && mode.msg.id === m.id) d.classList.add('selected');
   if (m.pending) d.classList.add('pending');
+  if (selIds?.has(m.id)) d.classList.add('picked');
   if (m.from !== me && chatOf(m.chatId)?.type !== 'direct') {
     const s = document.createElement('div');
     s.className = 'sender';
@@ -1426,9 +1687,10 @@ function msgEl(m) {
   d.onpointermove = (e) => { if (Math.hypot(e.clientX - x, e.clientY - y) > 10) cancel(); };
   d.onpointerup = d.onpointercancel = d.onpointerleave = cancel;
   d.oncontextmenu = (e) => { e.preventDefault(); cancel(); openMsgMenu(m, e.clientX, e.clientY); };
-  d.ondblclick = (e) => { if (!e.target.closest('audio,video,.vnwrap,.pack-add')) { closeMsgMenu(); startReply(m); } };
+  d.ondblclick = (e) => { if (!selIds && !e.target.closest('audio,video,.vnwrap,.voice,.pack-add')) { closeMsgMenu(); startReply(m); } };
   d.onclick = (e) => {
-    if (e.target.closest('audio,video:not(.sticker-img),.vnwrap,.pack-add')) return;
+    if (selIds) return togglePick(m);
+    if (e.target.closest('audio,video:not(.sticker-img),.vnwrap,.voice,.pack-add')) return;
     if (String(getSelection())) return; // matn nusxalash uchun belgilanmoqda
     if ((m.kind === 'sticker' && m.image) || (m.kind === 'pack' && e.target.closest('.pack-card'))) return openSetView(m);
     openMsgMenu(m, e.clientX, e.clientY);
@@ -1458,7 +1720,7 @@ function reactsEl(m) {
 }
 // Bitta xabarni joyida yangilaydi (ijro etilayotgan boshqa media to'xtamaydi)
 function rerenderMsg(m) {
-  const old = document.querySelector(`#messages [data-id="${CSS.escape(m.id)}"]`);
+  const old = msgNode(m.id);
   if (!old) return;
   const media = old.querySelector('audio,video:not(.sticker-img)');
   if (media && !media.paused) { // ijro to'xtamasin: faqat reaksiya qatori almashtiriladi
@@ -1471,14 +1733,100 @@ function rerenderMsg(m) {
   sweepAnims();
 }
 
-function renderMessages() {
+// Xabarlar va ular orasidagi kun belgilari
+function dayEl(t) {
+  const d = document.createElement('div');
+  d.className = 'day';
+  d.dataset.t = t;
+  d.textContent = dayText(t);
+  return d;
+}
+function msgNodes(list) {
+  const out = document.createDocumentFragment();
+  let prev = '';
+  for (const m of list) {
+    const k = dayKey(m.time);
+    if (k !== prev) { out.appendChild(dayEl(m.time)); prev = k; }
+    out.appendChild(msgEl(m));
+  }
+  return out;
+}
+function renderMessages(end = true) {
   const box = $('messages');
-  box.innerHTML = '';
-  (messages[currentChat] || []).forEach((m) => box.appendChild(msgEl(m)));
+  const list = messages[currentChat] || [];
+  box.replaceChildren(msgNodes(list));
   outbox.filter((o) => o.chatId === currentChat).forEach((o) => box.appendChild(msgEl(pendingMsg(o))));
   sweepAnims();
-  box.scrollTop = box.scrollHeight;
+  if (selIds) paintPick();
+  if (end) toEnd();
 }
+$('messages').addEventListener('scroll', () => {
+  const box = $('messages');
+  const left = box.scrollHeight - box.scrollTop - box.clientHeight;
+  const newer = older[currentChat]?.newer;
+  stickEnd = left < 60 && !newer;
+  $('downBtn').hidden = left < 500 && !newer;
+  if (newer && left < 700) loadNewer(currentChat);
+  if (box.scrollTop < 700 && older[currentChat]?.more) loadOlder(currentChat);
+}, { passive: true });
+// Rasm yoki video yuklanib, balandligi o'zgarganda pastda turgan chat pastda qoladi
+for (const ev of ['load', 'loadedmetadata']) $('messages').addEventListener(ev, () => { if (stickEnd) toEnd(); }, true);
+
+// ---------- Bir nechta xabarni tanlash ----------
+let selIds = null; // tanlangan xabarlar (Set) yoki null
+const MAX_PICK = 100;
+const picked = () => (messages[currentChat] || []).filter((m) => selIds?.has(m.id)); // yozilgan tartibida
+function startSelect(m) {
+  endMode(true);
+  closePanels();
+  selIds = new Set([m.id]);
+  msgNode(m.id)?.classList.add('picked');
+  paintPick();
+}
+function togglePick(m) {
+  if (m.pending) return;
+  if (selIds.has(m.id)) selIds.delete(m.id);
+  else if (selIds.size >= MAX_PICK) return notice(`Ko'pi bilan ${MAX_PICK} ta xabar tanlanadi`);
+  else selIds.add(m.id);
+  msgNode(m.id)?.classList.toggle('picked', selIds.has(m.id));
+  if (selIds.size) paintPick(); else endSelect();
+}
+function endSelect() {
+  if (!selIds) return;
+  selIds = null;
+  document.querySelectorAll('.msg.picked').forEach((x) => x.classList.remove('picked'));
+  paintPick();
+}
+function paintPick() {
+  const on = !!selIds;
+  $('selBar').hidden = !on;
+  $('main').classList.toggle('selecting', on);
+  $('messages').classList.toggle('selecting', on);
+  if (!on) return;
+  const list = picked();
+  $('selCount').textContent = `${list.length} ta`;
+  $('selCopy').disabled = !list.some((m) => m.kind === 'text');
+  $('selFwd').disabled = $('selSave').disabled = !list.some((m) => m.kind !== 'call');
+  $('selSave').hidden = isSaved(chatOf(currentChat));
+}
+$('selCancel').onclick = endSelect;
+$('selCopy').onclick = () => { copyText(picked().filter((m) => m.kind === 'text').map((m) => m.text).join('\n')); endSelect(); };
+$('selFwd').onclick = () => { const list = picked(); pickChat('Kimga uzatamiz?', (chatId) => { endSelect(); forwardTo(list, chatId); }); };
+$('selSave').onclick = () => { const list = picked(); endSelect(); saveMsgs(list); };
+$('selDel').onclick = () => {
+  const list = picked(), chatId = currentChat, n = list.length;
+  const del = async (forAll) => {
+    const res = await emitAsync('delete_messages', { chatId, ids: list.map((m) => m.id), forAll });
+    if (!res?.ok) return alert(res?.error || "O'chirib bo'lmadi");
+    endSelect();
+    notice(`🗑 ${res.count} ta xabar o'chirildi`);
+  };
+  if (isSaved(chatOf(chatId))) { if (confirm(`${n} ta xabar o'chirilsinmi?`)) del(true); return; }
+  const items = [["🙈 Faqat o'zimdan", () => { if (confirm(`${n} ta xabar faqat sizdan o'chirilsinmi? Boshqalarda qoladi.`)) del(false); }]];
+  if (list.every((m) => m.from === me)) items.push(['🗑 Hamma uchun', () => { if (confirm(`${n} ta xabar hamma uchun o'chirilsinmi?`)) del(true); }]);
+  items.push(['Bekor qilish', () => {}]);
+  popMenu(items, innerWidth, innerHeight - 80);
+};
 
 // ---------- O'qildi belgisi (✓ yuborildi, ✓✓ o'qildi) ----------
 function applyTick(el, m) {
@@ -1490,7 +1838,7 @@ function applyTick(el, m) {
 }
 // Chat ochiq va oyna faol bo'lsa, qabul qilingan xabarlar o'qilgan deb belgilanadi
 function markReadNow() {
-  if (!currentChat || !me) return;
+  if (!currentChat || !me || older[currentChat]?.newer) return;
   if (document.visibilityState !== 'visible' || !document.hasFocus()) return;
   socket.emit('mark_read', { chatId: currentChat });
   const c = chatOf(currentChat);
@@ -1517,6 +1865,7 @@ async function copyText(text) {
 }
 function closeMsgMenu() { $('msgMenu').style.display = 'none'; }
 function openMsgMenu(m, x, y) {
+  if (selIds) return togglePick(m);
   if (m.pending) { if (confirm("Xabar hali yuborilmadi. Bekor qilinsinmi?")) dropPending(m.cid); return; }
   const menu = $('msgMenu');
   menu.innerHTML = '';
@@ -1542,15 +1891,19 @@ function openMsgMenu(m, x, y) {
     add("📹 Video qo'ng'iroq", () => startCall(true));
   }
   add('↩️ Javob yozish', () => startReply(m));
+  const mineOnly = isSaved(chatOf(m.chatId));
   if (m.kind !== 'call') add('↪️ Uzatish', () => openForward(m));
+  if (m.kind !== 'call' && !mineOnly) add('🔖 Saqlash', () => saveMsgs([m]));
+  add('☑️ Tanlash', () => startSelect(m));
   if (m.from === me && m.kind === 'text') add('✏️ Tahrirlash', () => startEdit(m));
   if (m.kind === 'text') add('📋 Nusxa olish', () => copyText(m.text));
   if (m.kind === 'sticker' && m.image) add("🧩 To'plamni ko'rish", () => openSetView(m));
   if (m.kind === 'photo' && m.image) add('✂️ Stiker yasash', () => makeStickerFrom(m.image));
   const pinnedNow = chatOf(m.chatId)?.pinned?.id === m.id;
   add(pinnedNow ? '📌 Mahkamdan olish' : '📌 Mahkamlash', () => pinMsg(m.chatId, pinnedNow ? null : m.id));
-  if (m.from === me) add("🗑 Hamma uchun o'chirish", () => deleteMsg(m, true));
-  add(m.from === me ? "🙈 Faqat o'zimdan o'chirish" : "🗑 O'zimdan o'chirish", () => deleteMsg(m, false));
+  if (mineOnly) add("🗑 O'chirish", () => deleteMsg(m, true));
+  if (m.from === me && !mineOnly) add("🗑 Hamma uchun o'chirish", () => deleteMsg(m, true));
+  if (!mineOnly) add(m.from === me ? "🙈 Faqat o'zimdan o'chirish" : "🗑 O'zimdan o'chirish", () => deleteMsg(m, false));
   menu.style.display = 'flex';
   menu.style.left = Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + 'px';
   menu.style.top = Math.max(8, Math.min(y, innerHeight - menu.offsetHeight - 8)) + 'px';
@@ -1576,6 +1929,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if ($('msgMenu').style.display === 'flex') closeMsgMenu();
+  else if (selIds) endSelect();
   else if (mode) endMode(true);
   else closePanels();
 });
@@ -1635,7 +1989,7 @@ function takeReply() {
 
 // ---------- O'chirish ----------
 function deleteMsg(m, forAll) {
-  const q = forAll ? "Xabar hamma uchun o'chirilsinmi?" : "Xabar faqat sizdan o'chirilsinmi? Boshqalarda qoladi.";
+  const q = isSaved(chatOf(m.chatId)) ? "Xabar o'chirilsinmi?" : forAll ? "Xabar hamma uchun o'chirilsinmi?" : "Xabar faqat sizdan o'chirilsinmi? Boshqalarda qoladi.";
   if (!confirm(q)) return;
   socket.emit('delete_message', { chatId: m.chatId, msgId: m.id, forAll }, (res) => {
     if (res && !res.ok) alert(res.error || "O'chirib bo'lmadi");
@@ -1644,38 +1998,62 @@ function deleteMsg(m, forAll) {
 
 // ---------- Uzatish (forward) ----------
 const FWD_FIELDS = ['text', 'sticker', 'image', 'packRef', 'audio', 'video', 'duration', 'pack'];
-function openForward(m) { pickChat('Kimga uzatamiz?', (chatId) => forwardTo(m, chatId)); }
+function openForward(m) { pickChat('Kimga uzatamiz?', (chatId) => forwardTo([m], chatId)); }
 // Suhbat tanlash oynasi (uzatish va to'plam ulashish uchun)
 function pickChat(title, onPick) {
   $('fwdTitle').textContent = title;
   const list = $('fwdList');
   list.innerHTML = '';
-  const sorted = [...chats].sort((a, b) => (b.last?.time || 0) - (a.last?.time || 0));
-  for (const c of sorted) {
+  const sorted = chatOrder(chats);
+  for (const c of [...sorted.filter(isSaved), ...sorted.filter((x) => !isSaved(x))]) { // "Saqlangan xabarlar" doim birinchi
     const title = chatTitle(c);
     list.appendChild(item({
       title,
-      sub: c.type === 'direct' ? 'shaxsiy chat' : 'guruh',
+      sub: isSaved(c) ? "faqat siz ko'rasiz" : c.type === 'direct' ? 'shaxsiy chat' : 'guruh',
+      saved: isSaved(c),
       online: c.type === 'direct' && isOnline(title),
       onclick: () => { $('fwdBox').style.display = 'none'; onPick(c.id); },
     }));
   }
   $('fwdBox').style.display = 'flex';
 }
-function forwardTo(m, chatId) {
+// Xabarlarni uzatadi (yozilgan tartibida). Serverdagi rasm/video avval telefonga olinadi, keyin yangi xabar bo'lib ketadi.
+async function forwardTo(list, chatId, open = true) {
   $('fwdBox').style.display = 'none';
-  const payload = { kind: m.kind, fwd: m.fwd || m.from };
-  for (const k of FWD_FIELDS) if (m[k] !== undefined) payload[k] = m[k];
-  if (chatId !== currentChat) openChat(chatId);
-  sendTo(chatId, payload, null);
-  notice('↪️ Uzatildi');
+  const todo = list.filter((m) => m.kind !== 'call');
+  if (open && chatId !== currentChat) openChat(chatId);
+  let failed = 0;
+  if (todo.some((m) => ['image', 'video', 'audio'].some((k) => isMediaUrl(m[k])))) showBusy('Tayyorlanmoqda...');
+  for (const m of todo) {
+    const own = isSaved(chatOf(chatId)) && m.from === me && !m.fwd; // o'zimga saqlagan o'z xabarimda "Uzatildi" yozuvi kerak emas
+    const payload = { kind: m.kind, ...(own ? {} : { fwd: m.fwd || m.from }) };
+    for (const k of FWD_FIELDS) if (m[k] !== undefined) payload[k] = m[k];
+    try {
+      for (const k of ['image', 'video', 'audio']) {
+        if (!isMediaUrl(payload[k])) continue;
+        const res = await fetch(payload[k]);
+        if (!res.ok) throw new Error('yo\'q');
+        payload[k] = await readAsDataURL(await res.blob());
+      }
+      sendTo(chatId, payload, null);
+    } catch { failed++; }
+  }
+  hideBusy();
+  const done = todo.length - failed;
+  if (failed) alert(`${failed} ta rasm yoki videoni olib bo'lmadi. Internetni tekshirib, qayta urining.`);
+  if (done) notice(isSaved(chatOf(chatId)) ? '🔖 Saqlandi' : done > 1 ? `↪️ ${done} ta xabar uzatildi` : '↪️ Uzatildi');
+}
+function saveMsgs(list) {
+  const c = chats.find(isSaved);
+  if (!c) return alert("«Saqlangan xabarlar» topilmadi. Ilovani yopib, qayta oching.");
+  forwardTo(list, c.id, false);
 }
 $('fwdClose').onclick = () => { $('fwdBox').style.display = 'none'; };
 $('fwdBox').onclick = (e) => { if (e.target === $('fwdBox')) $('fwdBox').style.display = 'none'; };
 
 // ---------- Qidiruv ----------
 let searchSeq = 0, searchTimer = null;
-function renderSearch(q, hits) {
+function renderChatSearch(q, hits) {
   const box = $('searchResults');
   box.innerHTML = '';
   const low = q.toLowerCase();
@@ -1685,7 +2063,7 @@ function renderSearch(q, hits) {
   const userHits = users.filter((u) => u.name !== me && !knownDirect.has(u.name) && u.name.toLowerCase().includes(low));
   if (chatHits.length || userHits.length) head('Chatlar');
   chatHits.forEach((c) => box.appendChild(item({
-    title: chatTitle(c), sub: c.last ? c.last.preview : "Hali xabar yo'q",
+    title: chatTitle(c), sub: c.last ? c.last.preview : "Hali xabar yo'q", saved: isSaved(c), muted: mutes.includes(c.id),
     online: c.type === 'direct' && isOnline(chatTitle(c)), onclick: () => openChat(c.id),
   })));
   userHits.forEach((u) => box.appendChild(item({
@@ -1698,7 +2076,7 @@ function renderSearch(q, hits) {
     if (!c) return;
     const el = item({
       title: chatTitle(c), sub: (h.from === me ? 'Siz: ' : c.type === 'direct' ? '' : h.from + ': ') + h.text,
-      time: h.time, onclick: () => openChat(h.chatId, h.id),
+      saved: isSaved(c), time: h.time, onclick: () => openChat(h.chatId, h.id),
     });
     el.classList.add('hit');
     box.appendChild(el);
@@ -1712,12 +2090,12 @@ function runSearch() {
   $('chatList').hidden = $('userList').hidden = on;
   if (on) $('newTalk').hidden = true;
   else return renderSidebar();
-  if (q.length < 2) return renderSearch(q, []);
-  renderSearch(q, null);
+  if (q.length < 2) return renderChatSearch(q, []);
+  renderChatSearch(q, null);
   const seq = ++searchSeq;
   socket.emit('search', { q }, (res) => {
     if (seq !== searchSeq || $('searchInput').value.trim() !== q) return;
-    renderSearch(q, res?.results || []);
+    renderChatSearch(q, res?.results || []);
   });
 }
 $('searchInput').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 250); });
@@ -1779,9 +2157,10 @@ function openProfile() {
   const title = chatTitle(c);
   const direct = c.type === 'direct';
   $('profTitle').textContent = title;
-  $('profAva').replaceChildren(avaEl(title, false, direct ? undefined : c.avatar || null));
+  $('profAva').replaceChildren(chatAvaEl(c));
   $('profSub').textContent = direct ? (isOnline(title) ? 'onlayn' : lastSeenText(title))
-    : c.members.length ? `${c.members.length} a'zo` : 'hamma uchun';
+    : isSaved(c) ? "Bu chatni faqat siz ko'rasiz. Bu yerga yozing yoki xabarni bosib «Saqlash»ni tanlang."
+      : c.members.length ? `${c.members.length} a'zo` : 'hamma uchun';
   const act = $('profActions');
   act.replaceChildren();
   const btn = (label, cls, fn) => {
@@ -1801,14 +2180,16 @@ function openProfile() {
       if (!res?.ok) return alert(res?.error || "Bo'lmadi");
       notice(`🔑 ${title} ning PIN kodi bekor qilindi`);
     });
-  } else {
+  } else if (!isSaved(c)) {
     btn('📷 Guruh rasmi', 'gray', () => $('gavaFile').click());
     if (c.avatar) btn('🗑 Olib tashlash', 'gray', () => { if (confirm('Guruh rasmi olib tashlansinmi?')) setGroupAvatar(c.id, null); });
   }
+  const muted = mutes.includes(c.id);
+  if (!isSaved(c)) btn(muted ? '🔔 Ovozini yoqish' : "🔕 Ovozini o'chirish", 'gray', () => { closeProfile(); setChatPref(c.id, { mute: !muted }); });
   btn('🧹 Chatni tozalash', 'gray', () => { closeProfile(); askClearChat(c); });
   const list = $('profMembers');
   list.replaceChildren();
-  if (!direct) for (const n of c.members) {
+  if (!direct && !isSaved(c)) for (const n of c.members) {
     list.appendChild(item({
       title: n === me ? `${n} (siz)` : n, avaName: n, online: isOnline(n),
       sub: isOnline(n) ? 'onlayn' : lastSeenText(n),
@@ -1894,11 +2275,12 @@ function sendTo(chatId, payload, replyTo = takeReply()) {
   };
   outbox.push(o);
   cachePut('out', [o]);
-  if (chatId === currentChat) {
+  if (chatId === currentChat && older[chatId]?.newer) toLatest(chatId); // eski joyni o'qiyotgan edi: pastga qaytadi
+  else if (chatId === currentChat) {
     const box = $('messages');
     $('empty')?.remove();
     box.appendChild(msgEl(pendingMsg(o)));
-    box.scrollTop = box.scrollHeight;
+    toEnd();
   }
   pump();
 }
@@ -1974,8 +2356,15 @@ const cachePut = (store, list) => cacheTx([store], (tx) => { list.forEach((x) =>
 const cacheDel = (store, key) => cacheTx([store], (tx) => { tx.objectStore(store).delete(key); });
 const cacheAll = async (store) => (await cacheTx([store], (tx) => tx.objectStore(store).getAll())) || [];
 const cacheClear = () => cacheTx(['msgs', 'meta', 'out', 'gone'], (tx) => { for (const s of ['msgs', 'meta', 'out', 'gone']) tx.objectStore(s).clear(); });
-const cacheMsgs = (list) => cacheTx(['msgs', 'meta'], (tx) => {
-  for (const m of list) {
+const cacheMsgs = (all) => cacheTx(['msgs', 'meta'], (tx) => {
+  for (const m of all) {
+    if (m.time < Date.now() - DAY) continue; // telefonda faqat oxirgi kun nusxasi turadi, qolgani serverda
+    const f = ['image', 'video', 'audio'].find((k) => isMediaUrl(m[k]));
+    if (f) { // tarixda rasm o'rnida manzil keladi: telefondagi asl nusxa saqlanib qoladi
+      const st = tx.objectStore('msgs'), req = st.get(m.id);
+      req.onsuccess = () => { if (req.result) st.put({ ...m, [f]: req.result[f] }); };
+      continue;
+    }
     tx.objectStore('msgs').put(m);
     tx.objectStore('meta').put({ id: m.id, chatId: m.chatId, time: m.time, size: (m.image || m.video || m.audio || m.text || '').length });
   }
@@ -2004,7 +2393,7 @@ async function onReady(res) {
   const bgvs = new Map(), avs = new Map();
   for (const c of known.values()) { bgvs.set(c.id, c.bgv || 0); avs.set(c.id, c.av || 0); }
   for (const c of chats) { known.set(c.id, c); if (c.bgv) bgvs.set(c.id, c.bgv); if (c.av) avs.set(c.id, Math.max(c.av, avs.get(c.id) || 0)); }
-  const saved = (await cacheAll('out')).filter((o) => o.me === me && o.time > Date.now() - DAY && !outbox.some((x) => x.cid === o.cid));
+  const saved = (await cacheAll('out')).filter((o) => o.me === me && o.time > Date.now() - 7 * DAY && !outbox.some((x) => x.cid === o.cid));
   if (saved.length) { outbox = [...saved, ...outbox].sort((a, b) => a.time - b.time); if (currentChat) renderMessages(); }
   const meta = await cacheAll('meta');
   const old = meta.filter((m) => m.time < Date.now() - DAY);
@@ -4399,19 +4788,25 @@ socket.on('message', ({ chatId, msg }) => {
   if (msg.from === me && msg.cid) dropPending(msg.cid);
   const list = messages[chatId] = messages[chatId] || [];
   if (list.some((m) => m.id === msg.id)) return;
-  list.push(msg);
+  const gap = older[chatId]?.newer; // juda eski joy ochiq: yangi xabar pastga qaytganda ko'rinadi
+  if (!gap) list.push(msg);
   const c = chatOf(chatId);
   if (c) {
     c.last = { from: msg.from, preview: previewOf(msg), time: msg.time };
     if (msg.from !== me) c.unread = (c.unread || 0) + 1;
   }
-  if (chatId === currentChat) {
+  if (chatId === currentChat && !gap) {
     // Faqat yangi xabar qo'shiladi: ijro etilayotgan ovoz va video to'xtab qolmaydi
     const box = $('messages');
     const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
     $('empty')?.remove();
-    box.insertBefore(msgEl(msg), box.querySelector('.msg.pending'));
-    if (atEnd || msg.from === me) box.scrollTop = box.scrollHeight;
+    const before = box.querySelector('.msg.pending'), prev = list[list.length - 2];
+    if (!prev || dayKey(prev.time) !== dayKey(msg.time)) {
+      box.insertBefore(dayEl(msg.time), before);
+      box.querySelectorAll('.day').forEach((d) => { d.textContent = dayText(Number(d.dataset.t)); }); // yarim tundan o'tdi: "Bugun" -> "Kecha"
+    }
+    box.insertBefore(msgEl(msg), before);
+    if (atEnd || msg.from === me) toEnd();
     markReadNow();
   }
   renderSidebar();
@@ -4430,28 +4825,30 @@ socket.on('message_edited', ({ chatId, id, text }) => {
   cacheEdit(id, (m) => { m.text = text; m.edited = true; });
   (messages[chatId] || []).forEach((m) => {
     if (m.id === id) { m.text = text; m.edited = true; }
-    if (m.reply && m.reply.id === id) m.reply.preview = text.slice(0, 120);
+    else if (m.reply && m.reply.id === id) m.reply.preview = text.slice(0, 120);
+    else return;
+    if (chatId === currentChat) rerenderMsg(m); // faqat o'zgargani: surib qo'yilgan joy yo'qolmaydi
   });
-  if (chatId === currentChat) renderMessages();
 });
-socket.on('message_deleted', ({ chatId, id, forAll }) => {
+socket.on('message_deleted', ({ chatId, id, forAll, last }) => {
   cacheGone(id, !!forAll);
   const list = messages[chatId];
   if (list) {
     messages[chatId] = list.filter((m) => m.id !== id);
-    if (forAll) list.forEach((m) => { if (m.reply && m.reply.id === id) m.reply.preview = "🗑 O'chirilgan xabar"; });
+    if (forAll) list.forEach((m) => {
+      if (!m.reply || m.reply.id !== id) return;
+      m.reply.preview = "🗑 O'chirilgan xabar";
+      if (chatId === currentChat) rerenderMsg(m);
+    });
   }
   if (mode?.msg.id === id) endMode(true);
   const c = chatOf(chatId);
-  if (c && messages[chatId]) {
-    const last = messages[chatId][messages[chatId].length - 1];
-    c.last = last ? { from: last.from, preview: previewOf(last), time: last.time } : null;
-  }
+  if (c && last !== undefined) c.last = last;
   if (chatId === currentChat) {
-    const box = $('messages');
-    const top = box.scrollTop;
-    renderMessages();
-    box.scrollTop = top;
+    const el = msgNode(id), prev = el?.previousElementSibling;
+    if (prev?.classList.contains('day') && !el.nextElementSibling?.matches('.msg:not(.pending)')) prev.remove(); // kunning yagona xabari edi
+    el?.remove();
+    if (selIds?.delete(id)) { if (selIds.size) paintPick(); else endSelect(); }
   }
   renderSidebar();
 });
@@ -4467,6 +4864,8 @@ socket.on('chat_cleared', ({ chatId, at, all, by }) => {
     for (const m of meta) if (m.chatId === chatId && (all || m.time <= at)) { tx.objectStore('msgs').delete(m.id); tx.objectStore('meta').delete(m.id); }
   }));
   if (mode && mode.msg.chatId === chatId) endMode(true);
+  if (chatId === currentChat) endSelect();
+  if (older[chatId]) older[chatId] = { more: false, newer: false, busy: null };
   const c = chatOf(chatId);
   if (c) {
     const last = messages[chatId][messages[chatId].length - 1];
@@ -4497,15 +4896,7 @@ socket.on('chat_refresh', (sum) => {
   renderSidebar();
   if (sum.id === currentChat) renderPinBar();
   if (sum.id !== currentChat) return;
-  socket.emit('history', sum.id, (h) => {
-    if (!h.ok || sum.id !== currentChat) return;
-    messages[sum.id] = h.messages;
-    cacheMsgs(h.messages);
-    const box = $('messages'), top = box.scrollTop, end = box.scrollHeight - top - box.clientHeight < 160;
-    renderMessages();
-    if (!end) box.scrollTop = top;
-    markReadNow();
-  });
+  reloadHistory(sum.id);
 });
 socket.on('call_taken', () => {
   incoming = null;
@@ -4565,13 +4956,7 @@ socket.on('connect', () => {
     }
     renderSidebar();
     loadLibrary(true);
-    const id = currentChat;
-    if (id) socket.emit('history', id, (h) => {
-      if (!h.ok) return;
-      messages[id] = h.messages;
-      cacheMsgs(h.messages);
-      if (id === currentChat) { renderMessages(); markReadNow(); }
-    });
+    if (currentChat) reloadHistory(currentChat);
   });
 });
 
@@ -4590,6 +4975,7 @@ window.appBack = () => {
   if (shown('vnBox')) { finishVNote(true); return true; }
   if (shown('msgMenu')) { closeMsgMenu(); return true; }
   if (shown('peekBox')) { closePeek(); return true; }
+  if (selIds) { endSelect(); return true; }
   const sheet = [...document.querySelectorAll('.sheet')].reverse().find((s) => getComputedStyle(s).display !== 'none');
   if (sheet) { sheet.style.display = 'none'; return true; }
   if (recState) { finishRec(true); return true; }
