@@ -82,6 +82,11 @@ input:not([type=range]):focus{border-color:var(--accent)}
 #callBtns{display:none;gap:2px}
 #messages{flex:1;min-height:0;overflow-y:auto;padding:16px max(16px,calc((100% - 820px)/2));display:flex;flex-direction:column;gap:5px;scrollbar-width:thin;overscroll-behavior:contain;background:linear-gradient(var(--veil,transparent),var(--veil,transparent)),var(--chat-bg,radial-gradient(70% 50% at 10% 5%,var(--glow1),transparent),radial-gradient(70% 50% at 95% 100%,var(--glow2),transparent)) center/cover no-repeat,var(--bg)}
 #messages>:first-child{margin-top:auto}
+#messages.fx{position:relative;z-index:1;background:transparent}
+#bgFx{position:absolute;left:0;right:0;z-index:0;pointer-events:none;overflow:hidden;display:flex;align-items:center;justify-content:center;background:radial-gradient(70% 50% at 10% 5%,var(--glow1),transparent),radial-gradient(70% 50% at 95% 100%,var(--glow2),transparent),var(--bg)}
+#bgFx[hidden]{display:none}
+#bgFx::after{content:"";position:absolute;inset:0;background:var(--veil,transparent)}
+#bgFx .fx-stk{width:min(70%,380px);aspect-ratio:1;object-fit:contain;display:block}
 .msg{max-width:min(74%,520px);background:var(--panel2);padding:9px 13px 7px;border-radius:18px 18px 18px 6px;align-self:flex-start;overflow-wrap:anywhere;white-space:pre-wrap;line-height:1.38;cursor:pointer;-webkit-touch-callout:none}
 .msg.mine{align-self:flex-end;background:var(--mine);color:var(--mine-ink);border-radius:18px 18px 6px 18px}
 .msg.bare{background:none;padding:2px}
@@ -214,6 +219,8 @@ input:not([type=range]):focus{border-color:var(--accent)}
 .swatches{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
 .swatches button{aspect-ratio:3/4;padding:0;border-radius:14px;border:2px solid transparent;background-size:cover;background-position:center;color:var(--text);display:flex;align-items:center;justify-content:center}
 .swatches button.on{border-color:var(--accent)}
+.swatches button{min-width:0;overflow:hidden}
+.swatches .thumb{width:80%;aspect-ratio:1;object-fit:contain;display:block}
 #wpBox{display:flex;flex-direction:column;gap:8px}
 #wpGrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 #wpGrid .wp{position:relative;aspect-ratio:3/4;border-radius:12px;overflow:hidden;background:var(--panel2)}
@@ -428,6 +435,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
       <button id="pinOpen" title="Xabarga o'tish"><span class="pin-label">📌 Mahkamlangan xabar</span><span id="pinText"></span></button>
       <button id="pinClose" class="icon-btn" aria-label="Mahkamdan olish" title="Mahkamdan olish"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
+    <div id="bgFx" hidden></div>
     <div id="messages"><div id="empty">Chapdan suhbatni tanlang</div></div>
 
     <div id="emojiPanel" class="panel"><div class="grid" id="emojiGrid"></div></div>
@@ -437,6 +445,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
         <input id="stkSearch" type="search" placeholder="Emoji yoki so'z: 😂, kulgi, salom" aria-label="Stiker qidirish" hidden>
         <span id="tabTitle" class="tab-title"></span>
         <button id="pickBtn" class="gray">☑ Tanlash</button>
+        <button id="bgSetBtn" class="gray" title="Shu to'plam stikerlari fonda har daqiqada almashadi">🖼 Fon</button>
         <button id="delSetBtn" class="gray">🗑 To'plam</button>
         <button id="pickAll" class="gray" hidden>Hammasi</button>
         <button id="pickDel" class="red" hidden>🗑 O'chirish</button>
@@ -573,6 +582,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
     <button id="peekSend">➤ Yuborish</button>
     <button id="peekFav" class="gray"></button>
     <button id="peekEmoji" class="gray"></button>
+    <button id="peekBg" class="gray">🖼 Fonga qo'yish</button>
     <button id="peekDel" class="gray">🗑 O'chirish</button>
   </div>
 </div>
@@ -843,6 +853,7 @@ function loadLibrary(pull = false) {
     library = sets || [];
     if (library.some((s) => s.id === wantedSet)) { stickerTab = wantedSet; wantedSet = null; }
     renderStickerPanel();
+    if (currentChat && currentBg().id === 'stkset') paintBg();
     if (pull) pullSync();
   });
 }
@@ -2145,6 +2156,12 @@ async function openPeek(src, onPick, onDelete = null) {
   };
   $('peekEmoji').onclick = async () => { if (await editTags(src)) paintEmoji(); };
   paintEmoji();
+  // Stikerni yozishma foniga qo'yish (chat ochiq bo'lsa — chatdagi hammaga)
+  $('peekBg').style.display = src.startsWith('/lib/') || src.startsWith('data:') ? '' : 'none';
+  $('peekBg').onclick = async () => {
+    closePeek();
+    if (await saveBg({ id: 'stk', sticker: src })) notice('🖼 Stiker fonga qo\'yildi');
+  };
   $('peekDel').style.display = onDelete ? '' : 'none';
   $('peekDel').onclick = () => { closePeek(); onDelete(); };
   await paintFav();
@@ -2201,6 +2218,7 @@ function paintHead(title, count, set) {
   $('tabTitle').textContent = picking ? `${picking.size} ta belgilandi` : `${title} · ${count} ta`;
   $('pickBtn').hidden = !!picking || count === 0;
   $('delSetBtn').hidden = !!picking || !set;
+  $('bgSetBtn').hidden = !!picking || !set || !currentChat;
   for (const id of ['pickAll', 'pickDel', 'pickCancel']) $(id).hidden = !picking;
   $('pickDel').disabled = !picking || picking.size === 0;
 }
@@ -2416,8 +2434,8 @@ async function prepSetFile(name, blob) {
 // Bitta to'plamni serverga yuklaydi: fayllar 10 tadan (yoki ~5 MB) bo'lib, bir vaqtda 4 bo'lak yuboriladi.
 // Natija: { ok, id, added, skipped, error }
 const BATCH_FILES = 10, BATCH_BYTES = 5 * 1024 * 1024, IN_FLIGHT = 4; // socket.io bitta xabarda 10 tagacha fayl qabul qiladi
-async function uploadSet(name, files, progress = () => {}) {
-  const start = await emitAsync('set_start', { name });
+async function uploadSet(name, files, progress = () => {}, replace = null) {
+  const start = await emitAsync('set_start', { name, replace });
   if (!start?.ok) return { ok: false, error: start?.error || "Yuklab bo'lmadi" };
   let added = 0, skipped = 0, next = 0;
   // Keyingi bo'lakni tayyorlaydi (rasmlar shu yerda webp ga aylantiriladi)
@@ -2450,16 +2468,62 @@ async function uploadSet(name, files, progress = () => {}) {
     if (sending.size) await Promise.race(sending);
   }
   const done = await emitAsync('set_finish', null);
-  return done?.ok ? { ok: true, id: done.id, added, skipped } : { ok: false, error: done?.error, added: 0, skipped };
+  return done?.ok ? { ok: true, id: done.id, replaced: done.replaced, added, skipped } : { ok: false, error: done?.error, added: 0, skipped };
+}
+// Almashtirilgan to'plam tartibdagi va ro'yxatlardagi joyini saqlaydi
+async function renameSetLocally(oldId, newId) {
+  for (const k of ['order', 'hiddenSets', 'addedSets']) prefs[k] = (prefs[k] || []).map((x) => (x === oldId ? newId : x));
+  if (stickerTab === oldId) wantedSet = newId;
+  await savePrefs();
+}
+// Nom bo'yicha ilovada bor to'plamni topadi (katta-kichik harf va bo'shliqlar hisobga olinmaydi)
+const setKey = (name) => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+// Yuklanadigan to'plamlardan ilovada borlarini aniqlaydi va almashtirish haqida so'raydi.
+// Ha — o'ziniki almashtiriladi, boshqanikini almashtirib bo'lmagani uchun "(2)" nomi bilan alohida yuklanadi.
+// Yo'q — ilovada bor to'plamlar yuklanmaydi. Natija: yuklanadigan ro'yxat (yoki bekor qilinsa null)
+function askDuplicates(groups) {
+  const used = new Set();
+  for (const g of groups) { // bitta yuklashda bir xil nomli papkalar bo'lsa, bir-birini almashtirmasin
+    let name = g.name, n = 2;
+    while (used.has(setKey(name))) name = `${g.name} (${n++})`;
+    g.name = name;
+    used.add(setKey(name));
+  }
+  const byKey = new Map(library.map((s) => [setKey(s.name), s]));
+  const dups = groups.filter((g) => byKey.has(setKey(g.name)));
+  if (!dups.length) return groups;
+  const own = dups.filter((g) => isOwn(byKey.get(setKey(g.name))));
+  const other = dups.filter((g) => !own.includes(g));
+  const show = (list) => list.slice(0, 15).map((g) => `• ${g.name}`).join('\n') + (list.length > 15 ? `\n... yana ${list.length - 15} ta` : '');
+  let text = `${dups.length} ta to'plam ilovada allaqachon bor:\n${show(dups)}\n\nAlmashtiraymi?\nOK — ha, almashtirish\nBekor — yo'q, ularni yuklamaslik`;
+  if (own.length) text += "\n\nAlmashtirilsa, eski to'plam o'chadi (ilgari yuborilgan shu stikerlar chatda 🧩 bo'lib qoladi).";
+  if (other.length) text += `\n\n${other.length} tasi sizniki emas, ularni almashtirib bo'lmaydi: «Ha» desangiz, ular yangi nom bilan alohida qo'shiladi.`;
+  if (!confirm(text)) return groups.filter((g) => !dups.includes(g));
+  for (const g of own) g.replace = byKey.get(setKey(g.name)).id;
+  for (const g of other) {
+    let n = 2, name;
+    do name = `${g.name} (${n++})`; while (byKey.has(setKey(name)) || used.has(setKey(name)));
+    used.add(setKey(name));
+    g.name = name;
+    g.asked = true;
+  }
+  return groups;
 }
 // Bir nechta to'plamni ketma-ket yuklaydi va natijani aytadi
 async function uploadSets(groups) {
   if (!groups.length) return alert("Stiker fayli topilmadi (.tgs, .webm, .webp, .png, .jpg, .gif)");
-  const list = groups.slice(0, 20).map((g) => `• ${g.name} — ${g.files.length} ta`).join('\n');
-  const more = groups.length > 20 ? `\n... yana ${groups.length - 20} ta` : '';
-  if (!confirm(`${groups.length} ta to'plam topildi:\n${list}${more}\n\nYuklaymi?`)) return;
+  const found = groups.length;
+  groups = askDuplicates(groups);
+  if (!groups.length) return notice("Hech narsa yuklanmadi");
+  const skippedDup = found - groups.length;
+  const fresh = groups.filter((g) => !g.replace && !g.asked);
+  if (fresh.length) { // yangi to'plamlar ro'yxati ko'rsatiladi (almashtiriladiganlari yuqorida so'raldi)
+    const list = fresh.slice(0, 20).map((g) => `• ${g.name} — ${g.files.length} ta`).join('\n');
+    const more = fresh.length > 20 ? `\n... yana ${fresh.length - 20} ta` : '';
+    if (!confirm(`${fresh.length} ta yangi to'plam:\n${list}${more}\n\nYuklaymi?`)) return;
+  }
   const total = groups.reduce((n, g) => n + g.files.length, 0);
-  let made = 0, skipped = 0, doneFiles = 0, lastId = null, error = '';
+  let made = 0, skipped = 0, doneFiles = 0, lastId = null, error = '', replacedN = 0;
   const t0 = Date.now();
   for (let i = 0; i < groups.length; i++) {
     const g = groups[i];
@@ -2469,16 +2533,20 @@ async function uploadSets(groups) {
       const left = now > 0 && sec > 3 ? Math.round((sec / now) * (total - now)) : null;
       const eta = left === null ? '' : left >= 60 ? ` · ~${Math.ceil(left / 60)} daqiqa qoldi` : ` · ~${left} soniya qoldi`;
       showBusy(`Yuklanmoqda: ${now}/${total} stiker · to'plam ${i + 1}/${groups.length} «${g.name}»${eta}\nOynani yopmang`);
-    });
+    }, g.replace || null);
+    if (res.ok && res.replaced) { replacedN++; await renameSetLocally(res.replaced, res.id); }
     doneFiles += g.files.length;
     skipped += res.skipped || 0;
     if (res.ok) { made++; lastId = res.id; } else { error = res.error || ''; if (/chegara/.test(error)) break; }
   }
   hideBusy();
   if (lastId) { wantedSet = lastId; loadLibrary(); }
-  let msg = made === groups.length ? `✓ ${made} ta to'plam qo'shildi` : `${made} ta to'plam qo'shildi, ${groups.length - made} tasi qo'shilmadi${error ? ` (${error})` : ''}`;
+  const addedN = made - replacedN;
+  const what = [addedN ? `${addedN} ta to'plam qo'shildi` : '', replacedN ? `${replacedN} tasi almashtirildi` : ''].filter(Boolean).join(', ') || "Hech narsa yuklanmadi";
+  let msg = made === groups.length ? `✓ ${what}` : `${what}, ${groups.length - made} tasi yuklanmadi${error ? ` (${error})` : ''}`;
+  if (skippedDup) msg += `\n${skippedDup} ta to'plam ilovada borligi uchun yuklanmadi`;
   if (skipped) msg += `\n${skipped} ta fayl o'tkazib yuborildi (turi yoki hajmi mos emas, yoki joy tugadi)`;
-  if (made === groups.length && !skipped) notice(msg); else alert(msg);
+  if (made === groups.length && !skipped && !skippedDup) notice(msg); else alert(msg);
 }
 
 $('setFile').onchange = async () => {
@@ -3026,7 +3094,15 @@ async function resizeImage(file, maxSide, quality = 0.85) {
 
 // Fon rasmi sifati o'zgarmasligi uchun: JPEG, PNG yoki WebP fayl limitga sig'sa, o'zi o'zgarishsiz yuboriladi.
 // Boshqa turdagi (masalan, HEIC) yoki juda katta bo'lsa — iloji boricha asl o'lchamda, yuqori sifat bilan qayta yoziladi.
+const MAX_GIF_BYTES = 3 * 1024 * 1024; // GIF fon: qayta ishlansa animatsiya yo'qoladi, shuning uchun asl holida va 3 MB gacha
+const isGif = (file) => file.type === 'image/gif' || /\.gif$/i.test(file.name || '');
 async function bgImageData(file, maxChars) {
+  if (isGif(file)) {
+    if (file.size > MAX_GIF_BYTES) throw new Error('gif-big');
+    const data = await readAsDataURL(new Blob([file], { type: 'image/gif' }));
+    if (!/^data:image\/gif;base64,/.test(data)) throw new Error('bad');
+    return data;
+  }
   if (file.size * 1.37 + 64 <= maxChars) {
     const data = await readAsDataURL(file);
     if (data.length <= maxChars && /^data:image\/(jpeg|png|webp);base64,/.test(data)) return data;
@@ -3848,14 +3924,23 @@ const WP_MS = 10 * 60 * 1000;
 const wpIds = (chatId) => chatOf(chatId)?.wp || [];
 const wpUrl = (chatId, id) => `/lib/_wp/${encodeURIComponent(chatId)}/${id}`;
 const wpIndex = (n, at = Date.now()) => Math.floor(at / WP_MS) % n;
+// To'plam foni: stikerlar navbat bilan har daqiqada (soatdan hisoblanadi — hammada bir xil stiker)
+const STK_MS = 60 * 1000;
+function setSticker(setId, at = Date.now()) {
+  const set = library.find((x) => x.id === setId);
+  const list = set ? set.stickers : [];
+  return list.length ? list[Math.floor(at / STK_MS) % list.length] : null;
+}
 function currentBg() {
   const sh = sharedOf(currentChat);
   if (sh?.id === 'album') {
     const ids = wpIds(currentChat);
     return { id: 'album', dim: sh.dim, url: ids.length ? wpUrl(currentChat, ids[wpIndex(ids.length)]) : null, shared: true };
   }
-  if (sh) return { id: sh.id, dim: sh.dim, url: sh.image || null, shared: true };
-  return { id: chatBg.id, dim: chatBg.dim, url: bgUrl, shared: false };
+  if (sh?.id === 'stkset') return { id: 'stkset', dim: sh.dim, set: sh.set, sticker: setSticker(sh.set), shared: true };
+  if (sh) return { id: sh.id, dim: sh.dim, url: sh.image || null, sticker: sh.sticker || null, shared: true };
+  if (chatBg.id === 'stkset') return { id: 'stkset', dim: chatBg.dim, set: chatBg.set, sticker: setSticker(chatBg.set), shared: false };
+  return { id: chatBg.id, dim: chatBg.dim, url: bgUrl, sticker: chatBg.sticker || null, shared: false };
 }
 function applyBg() {
   if (bgUrl) { URL.revokeObjectURL(bgUrl); bgUrl = null; }
@@ -3868,6 +3953,8 @@ function paintBg() {
   const v = currentBg();
   const image = (v.id === 'img' || v.id === 'album') && v.url ? `url("${v.url}")` : BACKGROUNDS[v.id];
   painted = v.url;
+  paintFx(v);
+  if ($('messages').classList.contains('fx')) return; // stiker fon alohida qatlamda
   if (v.id === 'album') { // keyingi rasm oldindan yuklab qo'yiladi, almashganda fon bir zum bo'sh qolmasin
     const ids = wpIds(currentChat);
     if (ids.length > 1) new Image().src = wpUrl(currentChat, ids[wpIndex(ids.length, Date.now() + WP_MS)]);
@@ -3878,6 +3965,36 @@ function paintBg() {
   } else {
     st.removeProperty('--chat-bg');
     st.removeProperty('--veil');
+  }
+}
+// Stiker fon: yozishmalar ortida alohida qatlam (animatsiyali stiker ham harakatlanadi)
+let fxSrc = null;
+function placeFx() {
+  const m = $('messages'), fx = $('bgFx');
+  fx.style.top = m.offsetTop + 'px';
+  fx.style.height = m.offsetHeight + 'px';
+}
+new ResizeObserver(() => { if (!$('bgFx').hidden) placeFx(); }).observe($('messages'));
+function paintFx(v) {
+  const fx = $('bgFx'), on = (v.id === 'stk' || v.id === 'stkset') && !!v.sticker && !!currentChat;
+  $('messages').classList.toggle('fx', on);
+  fx.hidden = !on;
+  if (!on) {
+    if (fxSrc) { fx.innerHTML = ''; fxSrc = null; sweepAnims(); }
+    return;
+  }
+  fx.style.setProperty('--veil', `color-mix(in srgb,var(--bg) ${v.dim}%,transparent)`);
+  $('messages').style.removeProperty('--chat-bg');
+  $('messages').style.removeProperty('--veil');
+  placeFx();
+  if (fxSrc === v.sticker) return;
+  fx.innerHTML = '';
+  sweepAnims();
+  fxSrc = v.sticker;
+  fx.appendChild(stickerEl(v.sticker, 'fx-stk'));
+  if (v.id === 'stkset') { // keyingi stiker oldindan yuklab qo'yiladi
+    const next = setSticker(v.set, Date.now() + STK_MS);
+    if (next && next !== v.sticker) (next.endsWith('.tgs') ? tgsJson(next) : fetch(next)).catch(() => {});
   }
 }
 // Chat ochilganda uning foni olinadi (o'zgarmagan bo'lsa — brauzerdagi nusxadan)
@@ -3917,25 +4034,35 @@ socket.on('chat_wp', ({ chatId, wp, by }) => {
   if (by !== me && sharedOf(chatId)?.id === 'album') notice(`🖼 ${by} fon rasmlarini o'zgartirdi`);
 });
 // Vaqt o'tib, navbatdagi rasm kelganda fon almashadi
-const wpTick = () => { if (currentChat && currentBg().id === 'album' && currentBg().url !== painted) { paintBg(); if ($('setupBox').style.display === 'flex') renderSetup(); } };
-setInterval(wpTick, 15000);
+const wpTick = () => {
+  if (!currentChat) return;
+  const v = currentBg();
+  const due = (v.id === 'album' && v.url !== painted) || (v.id === 'stkset' && v.sticker !== fxSrc);
+  if (due) { paintBg(); if ($('setupBox').style.display === 'flex') renderSetup(); }
+};
+setInterval(wpTick, 5000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) wpTick(); });
 // O'zgarish: chat ochiq bo'lsa — chat foniga (ikkala tomonga), aks holda shaxsiy fonga
 async function saveBg(change) {
   if (currentChat) {
     const cur = currentBg();
-    const next = { id: cur.id, dim: cur.dim, image: cur.id === 'img' ? cur.url : undefined, ...change };
+    const next = { id: cur.id, dim: cur.dim, image: cur.id === 'img' ? cur.url : undefined, sticker: cur.id === 'stk' ? cur.sticker : undefined, set: cur.id === 'stkset' ? cur.set : undefined, ...change };
     if (next.id !== 'img') delete next.image;
-    if (next.id === 'img' && !next.image) return;
+    if (next.id !== 'stk') delete next.sticker;
+    if (next.id !== 'stkset') delete next.set;
+    if (next.id === 'stkset' && !next.set) return false;
+    if (next.id === 'img' && !next.image) return false;
+    if (next.id === 'stk' && !next.sticker) return false;
     const res = await emitAsync('set_chat_bg', { chatId: currentChat, bg: next });
     if (!res?.ok) alert(res?.error || "Fonni saqlab bo'lmadi");
-    return;
+    return !!res?.ok;
   }
   if (change.image) { change = { ...change, blob: await (await fetch(change.image)).blob() }; delete change.image; }
   chatBg = { ...chatBg, ...change };
   applyBg();
   renderSetup();
   await kvSet('chatBg', chatBg);
+  return true;
 }
 function renderSetup() {
   const theme = localStorage.getItem('theme') || 'auto';
@@ -3968,6 +4095,22 @@ function renderSetup() {
   own.classList.toggle('on', v.id === 'img');
   own.onclick = () => $('bgFile').click();
   list.appendChild(own);
+  // Stiker fon: stikerni bosib turib «Fonga qo'yish» tanlanadi
+  const stk = document.createElement('button');
+  stk.setAttribute('aria-label', 'Stiker fon');
+  stk.title = 'Stiker fon';
+  stk.style.backgroundColor = 'var(--panel2)';
+  stk.style.fontSize = '22px';
+  if ((v.id === 'stk' || v.id === 'stkset') && v.sticker) stk.appendChild(stickerEl(v.sticker, 'thumb'));
+  else stk.textContent = '🎞';
+  stk.classList.toggle('on', v.id === 'stk' || v.id === 'stkset');
+  stk.onclick = () => {
+    if (!currentChat) return alert("Avval chatni oching. Keyin stikerlar panelida to'plamni ochib «🖼 Fon» ni bosing (stikerlari har daqiqada almashadi) yoki bitta stikerni bosib turib «🖼 Fonga qo'yish» ni tanlang.");
+    $('setupBox').style.display = 'none';
+    if (!$('stickerPanel').classList.contains('open')) $('stickerBtn')?.click();
+    notice("To'plamni ochib «🖼 Fon» ni bosing yoki stikerni bosib turing");
+  };
+  list.appendChild(stk);
   $('wpBox').hidden = !c;
   if (c) {
     const ids = wpIds(c.id);
@@ -4026,9 +4169,16 @@ $('bgFile').onchange = async () => {
     const image = await bgImageData(f, MAX_BG_CHARS);
     hideBusy();
     await saveBg({ id: 'img', image });
-  } catch { hideBusy(); alert("Bu rasmni ochib bo'lmadi. Boshqasini tanlang."); }
+  } catch (err) { hideBusy(); alert(err?.message === 'gif-big' ? GIF_BIG : "Bu rasmni ochib bo'lmadi. Boshqasini tanlang."); }
 };
+const GIF_BIG = "GIF juda katta. Fon uchun 3 MB gacha bo'lgan GIF tanlang";
 $('wpAdd').onclick = () => $('wpFile').click();
+// Ochiq to'plamni fonga: stikerlari navbat bilan har daqiqada almashadi
+$('bgSetBtn').onclick = async () => {
+  const set = library.find((p) => p.id === stickerTab);
+  if (!set || !currentChat) return;
+  if (await saveBg({ id: 'stkset', set: set.id })) notice(`🖼 «${set.name}» fonga qo'yildi: stikerlari har daqiqada almashadi`);
+};
 $('wpFile').onchange = async () => {
   const files = [...$('wpFile').files];
   $('wpFile').value = '';
@@ -4042,7 +4192,7 @@ $('wpFile').onchange = async () => {
       const res = await emitAsync('wp_add', { chatId, image });
       if (res?.ok) added++;
       else { error = res?.error || "Rasmni yuklab bo'lmadi"; if (/Ko'pi bilan/.test(error)) break; }
-    } catch { error = "Ba'zi rasmlarni ochib bo'lmadi"; }
+    } catch (err) { error = err?.message === 'gif-big' ? GIF_BIG : "Ba'zi rasmlarni ochib bo'lmadi"; }
   }
   hideBusy();
   if (added && chatId === currentChat && sharedOf(chatId)?.id !== 'album') await saveBg({ id: 'album' });

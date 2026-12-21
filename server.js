@@ -64,7 +64,7 @@ app.use('/lib', (req, res, next) => {
 // Profil va guruh rasmlari alohida manzilda beriladi: ro'yxat har yangilanganda rasm qayta yuborilmaydi,
 // telefon esa rasmni bir marta yuklab, o'zida saqlaydi (manzildagi ?v= rasm almashganda o'zgaradi)
 function sendDataUrl(res, data) {
-  const m = /^data:(image\/(?:webp|jpeg|png));base64,(.+)$/.exec(data || '');
+  const m = /^data:(image\/(?:webp|jpeg|png|gif));base64,(.+)$/.exec(data || '');
   if (!m) return res.sendStatus(404);
   res.setHeader('Content-Type', m[1]);
   res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
@@ -122,6 +122,26 @@ const SIGNATURES = {
   png: (b) => b.length > 8 && b.readUInt32BE(0) === 0x89504e47,
 };
 const userBytes = () => userSets.reduce((n, s) => n + (s.bytes || 0), 0);
+// To'plam fayllarini diskdan va bazadan o'chiradi
+function removeSetFiles(set) {
+  fs.rmSync(path.join(LIB_DIR, set.id.slice(4)), { recursive: true, force: true });
+  for (const p of set.stickers) store.delBlobs(`f:${set.id.slice(4)}/${path.basename(p)}`).catch(() => {});
+}
+// To'plam almashtirilganda hammaning tartibi, yashirgan va qo'shgan ro'yxatida eski id yangisiga almashadi
+function renameSetInPrefs(oldId, newId) {
+  for (const [name, st] of stickerState) {
+    const p = st.prefs;
+    if (!p) continue;
+    let changed = false;
+    for (const key of ['order', 'hiddenSets', 'addedSets']) {
+      if (Array.isArray(p[key]) && p[key].includes(oldId)) { p[key] = p[key].map((x) => (x === oldId ? newId : x)); changed = true; }
+    }
+    if (!changed) continue;
+    st.at = Date.now();
+    scheduleSave();
+    for (const sid of socketsOf(name)) io.to(sid).emit('stk_changed'); // telefonlari yangi tartibni oladi
+  }
+}
 function saveUserSets() {
   fs.mkdirSync(LIB_DIR, { recursive: true });
   fs.writeFileSync(USER_SETS_FILE, JSON.stringify(userSets));
@@ -379,7 +399,10 @@ const publicUsers = () => [...users.values()].map((u) => ({
 const recipientsOf = (c) => [...c.members];
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👏', '🙏'];
 const MAX_AVATAR_CHARS = 200000;
-const CHAT_BGS = ['std', 'tong', 'oqshom', 'bog', 'img', 'album'];
+const CHAT_BGS = ['std', 'tong', 'oqshom', 'bog', 'img', 'album', 'stk', 'stkset'];
+const MAX_GIF_CHARS = 4200000; // GIF fon ~3 MB gacha (baza joyi cheklangan)
+const BG_IMAGE_RE = /^data:image\/(webp|jpeg|png|gif);base64,/;
+const okBgImage = (v, max) => typeof v === 'string' && v.length <= (v.startsWith('data:image/gif') ? Math.min(max, MAX_GIF_CHARS) : max) && BG_IMAGE_RE.test(v);
 const MAX_BG_CHARS = 6000000;  // fon rasmi asl sifatida (~4,3 MB fayl)
 const MAX_WP = 60;              // bitta chatda almashinadigan fon rasmlari soni
 const MAX_WP_CHARS = 6000000;   // bitta rasm asl sifatida (~4,3 MB fayl); bazada bo'lsa server xotirasida saqlanmaydi
@@ -876,9 +899,12 @@ io.on('connection', (socket) => {
   socket.on('set_start', (data, ack = () => {}) => {
     const name = String((data || {}).name || '').trim().slice(0, 40);
     if (!me || !name) return ack({ ok: false, error: "To'plam nomi kerak" });
-    if (userSets.length >= MAX_USER_SETS) return ack({ ok: false, error: "To'plamlar soni chegaraga yetdi" });
+    // replace: shu foydalanuvchining eski to'plami — yangisi to'liq yuklangach, eskisining o'rniga qo'yiladi
+    const replace = (data || {}).replace ? String(data.replace) : null;
+    if (replace && !userSets.some((s) => s.id === replace && s.owner === me)) return ack({ ok: false, error: "Almashtiriladigan to'plam topilmadi" });
+    if (!replace && userSets.length >= MAX_USER_SETS) return ack({ ok: false, error: "To'plamlar soni chegaraga yetdi" });
     dropUpload();
-    upload = { dir: 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, files: [], bytes: 0, next: 0, reserved: 0 };
+    upload = { dir: 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name, replace, files: [], bytes: 0, next: 0, reserved: 0 };
     fs.mkdirSync(path.join(LIB_DIR, upload.dir), { recursive: true });
     ack({ ok: true });
   });
@@ -940,10 +966,15 @@ io.on('connection', (socket) => {
       return ack({ ok: false, error: 'Yaroqli stiker fayli topilmadi' });
     }
     const set = { id: `lib:${upload.dir}`, name: upload.name, owner: me, stickers: [...upload.files].sort(), bytes: upload.bytes };
-    userSets.push(set);
+    const old = upload.replace && userSets.find((s) => s.id === upload.replace && s.owner === me);
     upload = null;
+    if (old) { // eski to'plam o'rnida (ro'yxatdagi joyi saqlanadi), fayllari o'chiriladi
+      userSets[userSets.indexOf(old)] = set;
+      removeSetFiles(old);
+      renameSetInPrefs(old.id, set.id);
+    } else userSets.push(set);
     saveUserSets();
-    ack({ ok: true, id: set.id });
+    ack({ ok: true, id: set.id, replaced: old ? old.id : null });
   });
   // Egasi to'plamdan ayrim stikerlarni o'chiradi; hech narsa qolmasa, to'plam ham o'chadi
   socket.on('set_remove', (data, ack = () => {}) => {
@@ -968,8 +999,7 @@ io.on('connection', (socket) => {
   socket.on('set_delete', (data, ack = () => {}) => {
     const set = userSets.find((s) => s.id === (data || {}).id && s.owner === me);
     if (!me || !set) return ack({ ok: false });
-    fs.rmSync(path.join(LIB_DIR, set.id.slice(4)), { recursive: true, force: true });
-    for (const p of set.stickers) store.delBlobs(`f:${set.id.slice(4)}/${path.basename(p)}`).catch(() => {});
+    removeSetFiles(set);
     userSets = userSets.filter((s) => s !== set);
     saveUserSets();
     ack({ ok: true });
@@ -1176,9 +1206,19 @@ io.on('connection', (socket) => {
     if (!CHAT_BGS.includes(bg.id)) return ack({ ok: false });
     const clean = { id: bg.id, dim: Math.max(0, Math.min(85, Math.round(Number(bg.dim) || 0))) };
     if (bg.id === 'img') {
-      if (!(typeof bg.image === 'string' && bg.image.length <= MAX_BG_CHARS
-        && /^data:image\/(webp|jpeg|png);base64,/.test(bg.image))) return ack({ ok: false, error: "Rasm juda katta yoki noto'g'ri" });
+      if (!okBgImage(bg.image, MAX_BG_CHARS)) return ack({ ok: false, error: "Rasm juda katta yoki noto'g'ri" });
       clean.image = bg.image;
+    }
+    if (bg.id === 'stk') { // fon o'rnida stiker (animatsiyali ham): kutubxonadagi manzil yoki kichik stiker fayli
+      const s = bg.sticker;
+      const ok = typeof s === 'string' && ((LIB_FILE_RE.test(s) && libPaths.has(s)) || (s.length <= MAX_IMAGE_CHARS && STICKER_RE.test(s)));
+      if (!ok) return ack({ ok: false, error: "Bu stikerni fon qilib bo'lmaydi" });
+      clean.sticker = s;
+    }
+    if (bg.id === 'stkset') { // tanlangan to'plam stikerlari fonda navbat bilan (har daqiqada) almashadi
+      const set = typeof bg.set === 'string' && allSets().find((x) => x.id === bg.set);
+      if (!set || !set.stickers.length) return ack({ ok: false, error: "To'plam topilmadi" });
+      clean.set = set.id;
     }
     c.bg = clean;
     c.bgv = Date.now();
@@ -1192,7 +1232,7 @@ io.on('connection', (socket) => {
   socket.on('wp_add', async ({ chatId, image } = {}, ack = () => {}) => {
     const c = chats.get(chatId);
     if (!me || !c || !isMember(c, me)) return ack({ ok: false });
-    if (!(typeof image === 'string' && image.length <= MAX_WP_CHARS && /^data:image\/(webp|jpeg|png);base64,/.test(image))) {
+    if (!okBgImage(image, MAX_WP_CHARS)) {
       return ack({ ok: false, error: "Rasm juda katta yoki noto'g'ri" });
     }
     c.wp = c.wp || [];
@@ -1227,7 +1267,7 @@ io.on('connection', (socket) => {
   socket.on('get_chat_bg', async ({ chatId } = {}, ack = () => {}) => {
     const c = chats.get(chatId);
     if (!me || !c || !isMember(c, me)) return ack({ ok: false });
-    if (isPlaceholder(c.bg?.image)) await hydrate('c:' + c.id);
+    if (hasPlaceholder(c.bg)) await hydrate('c:' + c.id);
     ack({ ok: true, bg: c.bg || null, bgv: c.bgv || 0 });
   });
 
