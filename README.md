@@ -7,7 +7,7 @@ O'z dizayniga ega suhbat **veb-ilovasi** (telefonda bosh ekranga qo'shsa bo'ladi
 - **Klient:** bitta fayl `public/index.html` (HTML + CSS + oddiy JavaScript, framework yo'q).
 - **Qo'ng'iroq:** WebRTC, STUN `stun.l.google.com:19302` (TURN yo'q).
 - **Animatsiyali stikerlar:** `.tgs` (gzip + Lottie JSON), `public/vendor/lottie_light.min.js`.
-- **Saqlash:** `data.json` (chat va xabarlar, 24 soatdan keyin o'chadi), `data-packs.json` (yuborilgan stiker to'plamlari, 24 soat). Brauzerda IndexedDB (`messenger-store`: `mystickers`, `packs`, `installedPacks`), ism `localStorage`da.
+- **Saqlash:** `DATABASE_URL` berilsa — PostgreSQL bazasi (bepul Neon), aks holda `data.json` fayli. Kod: `store.js`. Xabarlar 24 soatdan keyin o'chadi (mahkamlangani qoladi). Brauzerda IndexedDB (`messenger-store`: `mystickers`, `packs`, `installedPacks`), ism `localStorage`da.
 
 ## Ishga tushirish
 ```
@@ -21,7 +21,8 @@ cloudflared tunnel --url http://localhost:3000
 Bu bepul tunnel manzili har safar o'zgaradi. Doimiy manzil uchun xosting (Render, Railway va h.k.) kerak.
 
 ## Funksiyalar
-- Ism bilan kirish, onlayn/oflayn holati
+- Ism va shaxsiy PIN bilan kirish, onlayn/oflayn holati (pastda "Shaxsiy PIN" bo'limi)
+- Xabarni mahkamlash: xabarni bosib turing → "📌 Mahkamlash". Xabar chat tepasida turadi, bossa o'sha xabarga o'tadi, ✕ olib tashlaydi. Chatdagi istalgan a'zo mahkamlaydi; bir chatda bitta. Mahkamlangan xabar 24 soatdan keyin ham o'chmaydi
 - Shaxsiy chat, guruh, "Umumiy" chat
 - Matn (ko'p qatorli: Shift+Enter), javob (reply), tahrirlash, o'qildi belgisi (✓ / ✓✓)
 - Emoji; stikerlar: rasm, animatsiyali `.tgs`, video `.webm`; tayyor to'plamlar; o'z guruhlarim; stikerni bosganda to'plam ochiladi
@@ -39,6 +40,26 @@ Bu bepul tunnel manzili har safar o'zgaradi. Doimiy manzil uchun xosting (Render
 - Profil rasmi: chap tepadagi ismingizni bosing (yoki Sozlamalar → Profil rasmi); 320px kvadrat, `data.json`da saqlanadi. Rasm `/lib/_ava/<ism>?v=` manzilida beriladi, ro'yxatga faqat manzil yoziladi
 - Guruh rasmi: guruh sarlavhasini bosing → "📷 Guruh rasmi" (`set_chat_avatar`, `/lib/_gava/<id>?v=`). Server qayta ishga tushib rasmni unutsa, a'zolarning telefonidagi nusxadan qaytariladi
 - Chat sarlavhasini bosganda profil oynasi: katta rasm, holati, qo'ng'iroq tugmalari; guruhda a'zolar ro'yxati
+
+## Shaxsiy PIN
+- Har kim o'z ismi va 4–8 raqamli PIN bilan kiradi. Birinchi kirishda (yangi ism yoki PIN qo'ymagan eski foydalanuvchi) suhbat paroli (APP_PASSWORD) va yangi PIN so'raladi.
+- PIN serverda ochiq saqlanmaydi (scrypt izi). Kirgan telefon kalit (`tok`, localStorage) oladi va keyingi safar PINsiz kiradi. "Chiqish" shu kalitni bekor qiladi.
+- 5 marta noto'g'ri PIN — shu ism 15 daqiqa bloklanadi.
+- Sozlamalar → "🔑 PIN kodni o'zgartirish": boshqa qurilmalar chiqarib yuboriladi.
+- PIN unutilsa: `ADMINS` ro'yxatidagi odam o'sha odam bilan shaxsiy chatda sarlavhani bosib, "🔑 PIN ni bekor qilish" ni bosadi. U keyingi kirishda yangi PIN o'ylaydi.
+- Eski foydalanuvchilar: PIN qo'yilmaguncha ism bo'sh hisoblanadi va suhbat parolini bilgan kishi uni egallay oladi. Shuning uchun yangilanishdan keyin hamma tezroq kirib, PIN qo'ysin (admin birinchi bo'lib).
+
+## Doimiy baza (Neon)
+- `DATABASE_URL` bo'lsa, chatlar, xabarlar, rasm/ovoz/videolar, profil va guruh rasmlari, PIN kodlar va ilova ichida yuklangan stiker to'plamlari PostgreSQL'da saqlanadi. Render serveri uxlab qolsa yoki yangilansa ham yo'qolmaydi.
+- Jadvallar o'zi yaratiladi: `kv` (chat, xabar, foydalanuvchi yozuvlari) va `blobs` (katta fayllar). Server uyg'onganda faqat matnlar o'qiladi; rasm va videolar chat ochilganda o'qiladi (bepul tarifdagi oylik 5 GB trafik tejaladi).
+- Server to'xtashdan oldin (SIGTERM) oxirgi o'zgarishlarni saqlaydi.
+- Baza bo'sh bo'lib, diskda eski `data.json` bo'lsa, u bazaga ko'chiriladi. Render'da disk har yangilanishda o'chadi, shuning uchun oxirgi 24 soat xabarlari telefonlardan qaytariladi (pastdagi `sync`).
+
+Neon'ni ulash:
+1. https://neon.com saytida ro'yxatdan o'ting (bepul tarif), yangi loyiha yarating, region: Europe (Frankfurt).
+2. Loyiha sahifasida "Connect" → ulanish satrini nusxalang (`postgresql://...neon.tech/neondb?sslmode=require...`).
+3. Render → `kalkulyator` → Environment → `DATABASE_URL` qo'shib, shu satrni qo'ying. `ADMINS` ga o'z ismingizni yozing. Saqlang — server qayta ishga tushadi.
+4. Ilovaga birinchi bo'lib kirib, o'zingizga PIN qo'ying.
 
 ## Xabarlar yo'qolmasligi
 - Yuborilgan xabar avval telefonda navbatda turadi (🕓, IndexedDB `messenger-cache`), server qabul qilgach ketadi. Uzilishda o'zi qayta yuboriladi, `cid` takrorlanishning oldini oladi.
@@ -63,18 +84,20 @@ Foydalanuvchi ilovadagi **"＋ To'plam yuklash"** tugmasi bilan ham to'plam qo's
 Stiker paneli: yuqorida rasmli bo'limlar (⭐ sevimlilar, 👤 mening stikerlarim, to'plamlar, ＋ yuklash). Stikerni bosib turish yoki o'ng tugma katta ko'rinishni ochadi. Oxirgilar va sevimlilar brauzerda saqlanadi (IndexedDB: recentStickers, favStickers). To'plamga ixtiyoriy icon maydoni berish mumkin.
 
 ## Socket hodisalari
-Klient → server: `register`, `open_direct`, `create_group`, `history`, `send_message`, `edit_message`, `mark_read`, `get_library`, `set_start`, `set_file`, `set_finish`, `set_delete`, `has_pack`, `save_pack`, `get_pack`, `call_invite`, `call_accept`, `call_reject`, `call_end`, `call_signal`.
+Klient → server: `register` (`name`, `password`, `pin` yoki `newPin`, `token`, `v: 2`), `open_direct`, `create_group`, `history`, `send_message`, `edit_message`, `mark_read`, `get_library`, `set_start`, `set_file`, `set_finish`, `set_delete`, `has_pack`, `save_pack`, `get_pack`, `call_invite`, `call_accept`, `call_reject`, `call_end`, `call_signal`.
 
-Klient → server (yangi): `typing`, `delete_message`, `react`, `search`, `set_avatar`, `set_chat_bg`, `get_chat_bg`, `set_chat_avatar`, `call_resume`.
+Klient → server (yangi): `logout`, `change_pin`, `reset_pin` (faqat ADMINS), `pin_message` (`msgId: null` — olib tashlash), `typing`, `delete_message`, `react`, `search`, `set_avatar`, `set_chat_bg`, `get_chat_bg`, `set_chat_avatar`, `call_resume`.
 
-Server → klient: `users`, `chat_added`, `message`, `message_edited`, `message_deleted`, `message_reacted`, `typing`, `chat_bg`, `messages_read`, `library_changed`, `call_incoming`, `call_accepted`, `call_rejected`, `call_ended` (`reason`: `timeout`, `lost`), `call_signal`, `call_peer_lost`, `call_peer_back`, `chat_avatar`.
+Server → klient: `users`, `chat_added`, `message`, `message_edited`, `message_deleted`, `message_reacted`, `typing`, `chat_bg`, `messages_read`, `library_changed`, `call_incoming`, `call_accepted`, `call_rejected`, `call_ended` (`reason`: `timeout`, `lost`), `call_signal`, `call_peer_lost`, `call_peer_back`, `chat_avatar`, `message_pinned`, `session_ended` (`reason`: `pin_changed`, `pin_reset`).
+
+`register` javobi: `needPassword`, `needPin` yoki `setPin` (qaysi maydon kerak), muvaffaqiyatda `token` (yangi kalit) va `admin`.
 
 `register` javobida `appVersion` keladi: u o'zgarsa, telefon saqlangan ilova nusxasini yangilaydi (`checkVersion`).
 
 `send_message` turlari (`kind`): `text`, `sticker` (`image` — data URL yoki `/lib/...`, `packRef`), `voice` (`audio`), `vnote` (`video`), `photo` (`image`), `video` (`video`), `pack` (`pack`), ixtiyoriy `replyTo`.
 
 ## Cheklovlar
-- Suhbat paroli bitta va umumiy (APP_PASSWORD). Bo'sh qoldirilsa, havolani bilgan har kim kiradi.
+- Suhbat paroli (APP_PASSWORD) umumiy: u faqat yangi ism ochish uchun kerak, keyin har kim o'z PIN kodi bilan kiradi. Bo'sh qoldirilsa, havolani bilgan har kim yangi ism ocha oladi.
 - Har bir xabar va fayl server orqali o'tadi; shifrlanmagan (HTTPS faqat tunnel orqali).
 - TURN kalitlari qo'yilmasa, mobil internetda qo'ng'iroq ulanmasligi mumkin.
 - Bildirishnoma (push) yo'q.
@@ -83,14 +106,16 @@ Server → klient: `users`, `chat_added`, `message`, `message_edited`, `message_
 ## Sozlamalar (muhit o'zgaruvchilari)
 | Nomi | Vazifasi |
 |---|---|
-| APP_PASSWORD | Suhbat paroli |
+| APP_PASSWORD | Suhbat paroli (yangi ism ochish uchun) |
+| DATABASE_URL | PostgreSQL ulanish satri (Neon). Bo'sh bo'lsa, `data.json` fayliga yoziladi |
+| ADMINS | Boshqalarning PIN kodini bekor qila oladiganlar (vergul bilan ismlar) |
 | VIDEO_URL | "🔞 Videolar" tugmasi ochadigan havola (https). Bo'sh bo'lsa tugma chiqmaydi |
 | VIDEO_USERS | Ixtiyoriy: tugma kimlarga ko'rinadi (vergul bilan ismlar). Bo'sh bo'lsa — hammaga |
 | CF_TURN_KEY_ID, CF_TURN_API_TOKEN | Cloudflare TURN (qo'ng'iroq mobil internetda ulanishi uchun) |
 | TURN_URL, TURN_USERNAME, TURN_CREDENTIAL | Boshqa TURN server |
 | PORT, DATA_FILE, LIB_DIR | Port va fayllar joyi |
 
-Render uchun render.yaml tayyor. Bepul tarifda disk vaqtinchalik: server qayta ishga tushsa, xabarlar va ilova ichida yuklangan to'plamlar o'chadi. Doimiy to'plamlarni library/ ga qo'shing.
+Render uchun render.yaml tayyor. Bepul tarifda disk vaqtinchalik, shuning uchun DATABASE_URL qo'ying (yuqoridagi "Doimiy baza"). Usiz server qayta ishga tushsa, xabarlar va ilova ichida yuklangan to'plamlar o'chadi.
 
 ## Keyingi ishlar uchun g'oyalar
-Parol/PIN bilan kirish, doimiy xosting va ma'lumotlar bazasi, TURN server, push-bildirishnoma, xabarni o'chirish.
+TURN server, push-bildirishnoma (APK kodi kerak), ovozli xabarni 1.5x/2x tezlikda tinglash.

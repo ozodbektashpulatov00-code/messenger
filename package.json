@@ -11,6 +11,7 @@
     "compression": "^1.8.2",
     "express": "^4.21.0",
     "lottie-web": "^5.13.0",
+    "pg": "^8.23.1",
     "socket.io": "^4.8.0"
   },
   "engines": {

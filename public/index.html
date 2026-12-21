@@ -109,6 +109,11 @@ input:not([type=range]):focus{border-color:var(--accent)}
 .tick.read{color:var(--accent);font-weight:700}
 #empty{margin:auto;color:var(--muted);text-align:center;padding:20px}
 
+#pinBar{display:flex;align-items:center;gap:4px;padding:6px 6px 6px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+#pinBar[hidden]{display:none}
+#pinOpen{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:1px;background:none;color:var(--text);text-align:left;padding:2px 0 2px 10px;border-left:3px solid var(--accent);border-radius:0;font-weight:500}
+#pinOpen .pin-label{color:var(--accent);font-size:12px;font-weight:700}
+#pinText{max-width:100%;font-size:14px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #ctxBar{display:none;align-items:center;gap:8px;padding:8px 14px;background:var(--panel);border-top:1px solid var(--line)}
 #ctxBar .ctx-info{flex:1;min-width:0;border-left:3px solid var(--accent);padding-left:10px}
 #ctxBar .ctx-label{color:var(--accent);font-size:13px;font-weight:700}
@@ -359,6 +364,9 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
     <h2>Suhbatga kirish</h2>
     <input id="nameInput" placeholder="Ismingiz" maxlength="24" autocomplete="username" aria-label="Ismingiz">
     <input id="passInput" type="password" placeholder="Suhbat paroli" autocomplete="current-password" aria-label="Suhbat paroli" hidden>
+    <input id="pinInput" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" placeholder="PIN kod" autocomplete="off" aria-label="PIN kod" hidden>
+    <input id="pin2Input" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" placeholder="PIN ni qayta kiriting" autocomplete="off" aria-label="PIN ni qayta kiriting" hidden>
+    <p id="pinHint" class="hint" hidden>PIN — faqat siz biladigan 4–8 raqam. Uni hech kimga aytmang: shu ism bilan faqat siz kira olasiz.</p>
     <p id="loginErr" role="alert"></p>
     <button id="loginBtn">Kirish</button>
   </form>
@@ -394,6 +402,10 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
         <button id="videoCallBtn" class="icon-btn" aria-label="Video qo'ng'iroq" title="Video qo'ng'iroq"><svg class="ic" aria-hidden="true"><use href="#i-video"/></svg></button>
       </div>
       <button id="bgBtn" class="icon-btn" aria-label="Yozishma foni" title="Yozishma foni"><svg class="ic" aria-hidden="true"><use href="#i-image"/></svg></button>
+    </div>
+    <div id="pinBar" hidden>
+      <button id="pinOpen" title="Xabarga o'tish"><span class="pin-label">📌 Mahkamlangan xabar</span><span id="pinText"></span></button>
+      <button id="pinClose" class="icon-btn" aria-label="Mahkamdan olish" title="Mahkamdan olish"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
     <div id="messages"><div id="empty">Chapdan suhbatni tanlang</div></div>
 
@@ -519,6 +531,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
     <label for="bgDim" id="bgDimLbl">Fon rasmini xiralashtirish</label>
     <input type="range" id="bgDim" min="0" max="85" step="5">
     <input type="file" id="bgFile" accept="image/*" hidden>
+    <button id="pinChangeBtn" class="gray">🔑 PIN kodni o'zgartirish</button>
     <button id="logoutBtn" class="gray">Chiqish</button>
   </div>
 </div>
@@ -631,7 +644,40 @@ const canHover = matchMedia('(hover: hover)').matches;
 const isPhone = () => matchMedia('(max-width: 700px)').matches;
 $('nameInput').value = localStorage.getItem('name') || '';
 $('passInput').value = localStorage.getItem('pass') || '';
-const credentials = (name) => ({ name, password: $('passInput').value });
+let pinMode = null; // null | 'enter' — PIN so'raldi | 'new' — yangi PIN o'ylash kerak
+let isAdmin = false;
+// Kirish ma'lumotlari: avval kirgan telefon kalit (token) yuboradi, PIN so'ralmaydi
+function credentials(name) {
+  const c = { name, password: $('passInput').value, v: 2 };
+  const tok = localStorage.getItem('tok');
+  if (tok && localStorage.getItem('name') === name) c.token = tok;
+  if (pinMode === 'enter') c.pin = $('pinInput').value.trim();
+  if (pinMode === 'new') c.newPin = $('pinInput').value.trim();
+  return c;
+}
+function setPinMode(mode) {
+  pinMode = mode;
+  $('pinInput').hidden = !mode;
+  $('pin2Input').hidden = $('pinHint').hidden = mode !== 'new';
+  $('pinInput').placeholder = mode === 'new' ? 'Yangi PIN (4–8 raqam)' : 'PIN kod';
+  $('pinInput').value = $('pin2Input').value = '';
+}
+// Server kirishni rad etsa: qaysi maydon kerakligini ko'rsatadi
+function showLoginNeeds(res) {
+  $('loginErr').textContent = res.error || '';
+  if (res.needPassword) $('passInput').hidden = false;
+  if (res.needPin) setPinMode('enter');
+  if (res.setPin) setPinMode('new');
+  const focus = res.needPassword ? 'passInput' : (res.needPin || res.setPin) ? 'pinInput' : null;
+  if (focus) $(focus).focus();
+}
+// Kirish muvaffaqiyatli: kalitni saqlaydi, PIN maydonlarini tozalaydi
+function rememberLogin(res) {
+  localStorage.setItem('name', res.name);
+  if (res.token) localStorage.setItem('tok', res.token);
+  isAdmin = !!res.admin;
+  setPinMode(null);
+}
 
 // Parol qo'yilgan bo'lsa, stiker fayllari ham faqat kirganlarga ochiladi
 // Serverda ilova yangilangan bo'lsa, telefondagi saqlangan nusxa ham darhol yangilanadi
@@ -647,6 +693,11 @@ let wantLogin = false;
 function login() {
   const name = $('nameInput').value.trim();
   $('loginErr').textContent = '';
+  if (pinMode === 'new') {
+    const p = $('pinInput').value.trim();
+    if (!/^\d{4,8}$/.test(p)) { $('loginErr').textContent = "PIN 4–8 ta raqamdan iborat bo'lsin"; return; }
+    if (p !== $('pin2Input').value.trim()) { $('loginErr').textContent = 'Ikkala PIN bir xil emas'; return; }
+  }
   wantLogin = true;
   showNet();
   if (!socket.connected) return socket.connect(); // ulangach, 'connect' hodisasi davom ettiradi
@@ -655,15 +706,11 @@ function login() {
     wantLogin = false;
     if (!res.ok) {
       $('netBar').hidden = true;
-      $('loginErr').textContent = res.error;
-      if (res.needPassword) {
-        $('passInput').hidden = false;
-        $('passInput').focus();
-      }
+      showLoginNeeds(res);
       return;
     }
     me = res.name;
-    localStorage.setItem('name', me);
+    rememberLogin(res);
     localStorage.setItem('pass', $('passInput').value);
     localStorage.setItem('auto', '1');
     setFileKey(res);
@@ -679,8 +726,24 @@ function login() {
   });
 }
 $('loginForm').onsubmit = (e) => { e.preventDefault(); login(); };
-$('logoutBtn').onclick = () => {
+// PIN ni o'zgartirish: hozirgisi va yangisi so'raladi. Boshqa qurilmalardan chiqariladi.
+$('pinChangeBtn').onclick = async () => {
+  const pin = prompt('Hozirgi PIN kodingiz:');
+  if (pin === null) return;
+  const next = prompt('Yangi PIN (4–8 raqam):');
+  if (next === null) return;
+  if (!/^\d{4,8}$/.test(next.trim())) return alert("PIN 4–8 ta raqamdan iborat bo'lsin");
+  if (prompt('Yangi PIN ni qayta kiriting:') !== next) return alert('Ikkala PIN bir xil emas');
+  const res = await emitAsync('change_pin', { pin: pin.trim(), newPin: next.trim() });
+  if (!res?.ok) return alert(res?.error || "Bo'lmadi");
+  localStorage.setItem('tok', res.token);
+  notice('🔑 PIN kod o\'zgardi');
+};
+$('logoutBtn').onclick = async () => {
   if (!confirm('Suhbatdan chiqasizmi?')) return;
+  // Shu telefonning kaliti serverda ham bekor qilinadi (javob kelmasa ham chiqiladi)
+  await Promise.race([emitAsync('logout', {}), new Promise((r) => setTimeout(r, 2000))]);
+  localStorage.removeItem('tok');
   localStorage.removeItem('auto');
   localStorage.removeItem('pass');
   localStorage.removeItem('myAvatar');
@@ -888,6 +951,25 @@ function focusMsg(msgId) {
   el.classList.add('flash');
 }
 
+// ---------- Mahkamlangan xabar (chat tepasida) ----------
+function renderPinBar() {
+  const c = chatOf(currentChat);
+  const p = c?.pinned;
+  $('pinBar').hidden = !p;
+  if (!p) return;
+  $('pinText').textContent = (c.type === 'direct' || p.kind === 'call' ? '' : `${p.from}: `) + p.preview;
+}
+$('pinOpen').onclick = () => { const p = chatOf(currentChat)?.pinned; if (p) focusMsg(p.id); };
+$('pinClose').onclick = () => {
+  const c = chatOf(currentChat);
+  if (c?.pinned && confirm('Mahkamlangan xabar olib tashlansinmi? Bu chatdagi hamma uchun.')) pinMsg(c.id, null);
+};
+async function pinMsg(chatId, msgId) {
+  const res = await emitAsync('pin_message', { chatId, msgId });
+  if (!res?.ok) return alert(res?.error || "Bo'lmadi. Internetni tekshirib, qayta urining.");
+  notice(msgId ? '📌 Xabar mahkamlandi' : 'Mahkamlangan xabar olib tashlandi');
+}
+
 function openChat(id, focusId = null) {
   if (id === currentChat && focusId && messages[id]) return focusMsg(focusId);
   endMode(true);
@@ -899,6 +981,7 @@ function openChat(id, focusId = null) {
   $('app').classList.add('chatopen');
   closePanels();
   loadChatBg(c);
+  renderPinBar();
   socket.emit('history', id, (res) => {
     if (id !== currentChat) return;
     messages[id] = res.messages || [];
@@ -915,6 +998,7 @@ function leaveChat() {
   closePanels();
   $('app').classList.remove('chatopen');
   currentChat = null;
+  renderPinBar();
   paintBg();
   renderSidebar();
 }
@@ -1301,6 +1385,8 @@ function openMsgMenu(m, x, y) {
   if (m.from === me && m.kind === 'text') add('✏️ Tahrirlash', () => startEdit(m));
   if (m.kind === 'text') add('📋 Nusxa olish', () => copyText(m.text));
   if (m.kind === 'sticker' && m.image) add("🧩 To'plamni ko'rish", () => openSetView(m));
+  const pinnedNow = chatOf(m.chatId)?.pinned?.id === m.id;
+  add(pinnedNow ? '📌 Mahkamdan olish' : '📌 Mahkamlash', () => pinMsg(m.chatId, pinnedNow ? null : m.id));
   if (m.from === me) add("🗑 Hamma uchun o'chirish", () => deleteMsg(m, true));
   add(m.from === me ? "🙈 Faqat o'zimdan o'chirish" : "🗑 O'zimdan o'chirish", () => deleteMsg(m, false));
   menu.style.display = 'flex';
@@ -1543,6 +1629,13 @@ function openProfile() {
   if (direct) {
     btn("📞 Qo'ng'iroq", 'gray', () => { closeProfile(); startCall(false); });
     btn('📹 Video', 'gray', () => { closeProfile(); startCall(true); });
+    // Admin: PIN ni unutgan odamga yordam (u keyingi kirishda yangi PIN o'ylaydi)
+    if (isAdmin) btn('🔑 PIN ni bekor qilish', 'gray', async () => {
+      if (!confirm(`${title} ning PIN kodi bekor qilinsinmi? U keyingi kirishda suhbat paroli bilan yangi PIN o'ylaydi.`)) return;
+      const res = await emitAsync('reset_pin', { name: title });
+      if (!res?.ok) return alert(res?.error || "Bo'lmadi");
+      notice(`🔑 ${title} ning PIN kodi bekor qilindi`);
+    });
   } else {
     btn('📷 Guruh rasmi', 'gray', () => $('gavaFile').click());
     if (c.avatar) btn('🗑 Olib tashlash', 'gray', () => { if (confirm('Guruh rasmi olib tashlansinmi?')) setGroupAvatar(c.id, null); });
@@ -3247,6 +3340,7 @@ socket.on('chat_refresh', (sum) => {
   const c = chatOf(sum.id);
   if (c) Object.assign(c, sum); else chats.push(sum);
   renderSidebar();
+  if (sum.id === currentChat) renderPinBar();
   if (sum.id !== currentChat) return;
   socket.emit('history', sum.id, (h) => {
     if (!h.ok || sum.id !== currentChat) return;
@@ -3264,6 +3358,25 @@ socket.on('call_taken', () => {
   stopRing();
 });
 socket.on('users', (u) => { users = u; renderSidebar(); renderMyAva(); });
+// PIN boshqa qurilmada o'zgartirildi yoki admin bekor qildi: qayta kirish kerak
+socket.on('session_ended', ({ reason } = {}) => {
+  localStorage.removeItem('tok');
+  me = null;
+  ready = false;
+  if (call) cleanupCall();
+  $('netBar').hidden = true;
+  $('login').style.display = '';
+  setPinMode(reason === 'pin_reset' ? 'new' : 'enter');
+  $('loginErr').textContent = reason === 'pin_reset' ? "PIN kodingiz bekor qilindi. Yangi PIN o'ylab toping"
+    : "PIN kod boshqa qurilmada o'zgartirildi. Yangi PIN bilan kiring";
+});
+socket.on('message_pinned', ({ chatId, pinned, by }) => {
+  const c = chatOf(chatId);
+  if (!c) return;
+  c.pinned = pinned;
+  if (chatId === currentChat) renderPinBar();
+  if (by && by !== me && chatId === currentChat) notice(pinned ? `📌 ${by} xabarni mahkamladi` : `${by} mahkamlangan xabarni olib tashladi`);
+});
 
 // Server qayta ishga tushsa yoki internet uzilsa, ulanish tiklanganda ismni qayta ro'yxatdan o'tkazamiz
 socket.on('connect', () => {
@@ -3271,14 +3384,14 @@ socket.on('connect', () => {
   // Gaplashayotganda internet uzilib qaytsa, qo'ng'iroq davom etadi (jiringlayotgan bo'lsa — tugaydi)
   if (call && !pc) cleanupCall();
   socket.emit('register', credentials(me), (res) => {
-    if (!res.ok) { // parol o'zgargan
+    if (!res.ok) { // parol o'zgargan yoki PIN bekor qilingan
       me = null;
       $('netBar').hidden = true;
       $('login').style.display = '';
-      $('passInput').hidden = false;
-      $('loginErr').textContent = res.error;
+      showLoginNeeds(res);
       return;
     }
+    rememberLogin(res);
     setFileKey(res);
     setVideo(res.videoUrl);
     checkVersion(res.appVersion);
@@ -3286,6 +3399,7 @@ socket.on('connect', () => {
     // Server qayta ishga tushgan bo'lsa, ochiq suhbatlar ro'yxatdan yo'qolmasin: hozir tiklanadi
     chats = [...res.chats, ...chats.filter((c) => !res.chats.some((x) => x.id === c.id))];
     onReady(res);
+    renderPinBar();
     if (call && pc && peerName) {
       const peer = peerName;
       emitAsync('call_resume', { to: peer }).then((r) => {

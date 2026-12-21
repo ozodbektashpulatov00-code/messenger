@@ -4,10 +4,16 @@ const crypto = require('crypto');
 const http = require('http');
 const express = require('express');
 const { Server } = require('socket.io');
+const { pgStore, fileStore, isPlaceholder, hasPlaceholder } = require('./store');
 
 const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const APP_PASSWORD = process.env.APP_PASSWORD || ''; // bo'sh bo'lsa parolsiz kiriladi
+// Doimiy baza (masalan, bepul Neon PostgreSQL). Bo'sh bo'lsa — DATA_FILE fayliga yoziladi.
+const DATABASE_URL = process.env.DATABASE_URL || '';
+// Boshqalarning PIN kodini bekor qila oladiganlar (vergul bilan ismlar)
+const ADMINS = (process.env.ADMINS || '').split(',').map((s) => s.trim()).filter(Boolean);
+const store = DATABASE_URL ? pgStore(DATABASE_URL) : fileStore(DATA_FILE);
 // "Videolar" bo'limi: havola faqat muhit o'zgaruvchisida turadi (kodda yo'q).
 // VIDEO_USERS bo'sh bo'lsa — hammaga, aks holda vergul bilan berilgan ismlarga ko'rinadi.
 const VIDEO_URL = /^https:\/\/\S+$/.test(process.env.VIDEO_URL || '') ? process.env.VIDEO_URL : '';
@@ -57,9 +63,33 @@ function sendDataUrl(res, data) {
   res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
   res.send(Buffer.from(m[2], 'base64'));
 }
-app.get('/lib/_ava/:name', (req, res) => sendDataUrl(res, users.get(req.params.name)?.avatar));
-app.get('/lib/_gava/:id', (req, res) => sendDataUrl(res, chats.get(req.params.id)?.avatar));
+app.get('/lib/_ava/:name', async (req, res) => {
+  const u = users.get(req.params.name);
+  if (isPlaceholder(u?.avatar)) await hydrate('u:' + u.name);
+  sendDataUrl(res, u?.avatar);
+});
+app.get('/lib/_gava/:id', async (req, res) => {
+  const c = chats.get(req.params.id);
+  if (isPlaceholder(c?.avatar)) await hydrate('c:' + c.id);
+  sendDataUrl(res, c?.avatar);
+});
 app.use('/lib', express.static(LIB_DIR, { maxAge: '30d', setHeaders: (res) => res.setHeader('Cache-Control', 'private, max-age=2592000') }));
+// Foydalanuvchi yuklagan stiker fayli diskda yo'q bo'lsa (server qayta ishga tushgan), bazadan olinadi
+app.get('/lib/:dir/:file', async (req, res) => {
+  const { dir, file } = req.params;
+  if (!/^u[a-z0-9]{4,30}$/.test(dir) || !/^\d{3}\.(tgs|webm|webp|png)$/.test(file)) return res.sendStatus(404);
+  try {
+    const b64 = await store.getBlob(`f:${dir}/${file}`, ['b64']);
+    if (!b64) return res.sendStatus(404);
+    fs.mkdirSync(path.join(LIB_DIR, dir), { recursive: true });
+    fs.writeFileSync(path.join(LIB_DIR, dir, file), Buffer.from(b64, 'base64'));
+    res.setHeader('Cache-Control', 'private, max-age=2592000');
+    res.sendFile(path.join(LIB_DIR, dir, file));
+  } catch (err) {
+    console.error("Stiker faylini bazadan olib bo'lmadi:", err.message);
+    res.sendStatus(503);
+  }
+});
 
 const MAX_UPLOAD_BYTES = 1024 * 1024;       // bitta stiker
 const MAX_USER_BYTES = 300 * 1024 * 1024;   // barcha yuklangan to'plamlar
@@ -75,6 +105,7 @@ const userBytes = () => userSets.reduce((n, s) => n + (s.bytes || 0), 0);
 function saveUserSets() {
   fs.mkdirSync(LIB_DIR, { recursive: true });
   fs.writeFileSync(USER_SETS_FILE, JSON.stringify(userSets));
+  scheduleSave();
   refreshLibPaths();
   io.emit('library_changed');
 }
@@ -99,16 +130,7 @@ const MAX_SET_STICKERS = 120; // bitta to'plamda (Telegram'dagi kabi)
 // Stiker to'plamlari: stikerni bosganda butun to'plam ko'rinishi uchun (24 soat saqlanadi)
 const PACKS_FILE = DATA_FILE.replace(/\.json$/, '') + '-packs.json';
 const packStore = new Map(); // id -> { id, name, stickers, owner, sig, at }
-try {
-  for (const p of JSON.parse(fs.readFileSync(PACKS_FILE, 'utf8'))) packStore.set(p.id, p);
-} catch { /* fayl yo'q bo'lsa — bo'sh */ }
-let packTimer = null;
-function savePackStore() {
-  clearTimeout(packTimer);
-  packTimer = setTimeout(() => {
-    fs.writeFile(PACKS_FILE, JSON.stringify([...packStore.values()]), (err) => err && console.error('Saqlashda xato:', err));
-  }, 500);
-}
+const savePackStore = () => scheduleSave();
 
 // Stikerlar to'plamini tekshiradi. Noto'g'ri bo'lsa null.
 function cleanSet(p, maxCount) {
@@ -123,33 +145,116 @@ function cleanSet(p, maxCount) {
 }
 const setSig = (stickers) => `${stickers.length}:${stickers.reduce((n, s) => n + s.length, 0)}`;
 
-// ---- Saqlash: data.json (server qayta ishga tushsa ham chatlar qoladi) ----
-function load() {
-  try {
-    const raw = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-    for (const c of raw.chats || []) chats.set(c.id, { ...c, members: new Set(c.members || []) });
-    for (const u of raw.users || []) users.set(u.name, { name: u.name, lastSeen: u.lastSeen, avatar: u.avatar || null, av: u.av || 1 });
-    // Eski ma'lumotda vaqt yo'q: oxirgi xabar vaqti olinadi
-    for (const c of chats.values()) for (const m of c.messages) {
-      const u = users.get(m.from) || { name: m.from, lastSeen: 0 };
-      u.lastSeen = Math.max(u.lastSeen || 0, m.time);
-      users.set(m.from, u);
+// ---- Saqlash: baza yoki data.json (server qayta ishga tushsa ham chatlar qoladi) ----
+// Har bir chat, xabar, foydalanuvchi va to'plam alohida yozuv: bazaga faqat o'zgarganlari yoziladi.
+function snapshot() {
+  const r = new Map();
+  for (const c of chats.values()) {
+    const { messages, members, ...meta } = c;
+    r.set('c:' + c.id, { obj: { ...meta, members: [...members] } });
+    for (const m of messages) r.set(`m:${c.id}:${m.id}`, { obj: m, grp: 'chat:' + c.id });
+  }
+  for (const u of users.values()) r.set('u:' + u.name, { obj: u });
+  for (const p of packStore.values()) r.set('p:' + p.id, { obj: p });
+  r.set('sets', { obj: userSets });
+  r.set('gone', { obj: [...gone] });
+  return r;
+}
+// Eski data.json (va data-packs.json) ko'rinishidan o'qish
+function loadLegacy(raw) {
+  for (const c of raw.chats || []) chats.set(c.id, { ...c, members: new Set(c.members || []) });
+  for (const u of raw.users || []) users.set(u.name, { name: u.name, lastSeen: u.lastSeen, avatar: u.avatar || null, av: u.av || 1 });
+  try { for (const p of JSON.parse(fs.readFileSync(PACKS_FILE, 'utf8'))) packStore.set(p.id, p); } catch { /* yo'q */ }
+}
+async function load() {
+  let recs = null;
+  for (let i = 1; ; i++) {
+    try {
+      await store.init();
+      recs = await store.load();
+      break;
+    } catch (err) {
+      console.error(`Bazaga ulanib bo'lmadi (${i}-urinish):`, err.message);
+      if (i >= 6) throw err;
+      await new Promise((r) => setTimeout(r, 5000 * i));
     }
-  } catch { /* fayl yo'q bo'lsa — yangi boshlanadi */ }
+  }
+  const msgs = [];
+  for (const [k, v] of recs) {
+    if (k.startsWith('c:')) chats.set(v.id, { ...v, members: new Set(v.members || []), messages: [] });
+    else if (k.startsWith('u:')) users.set(v.name, v);
+    else if (k.startsWith('p:')) packStore.set(v.id, v);
+    else if (k.startsWith('m:')) msgs.push(v);
+    else if (k === 'sets' && Array.isArray(v)) userSets = v;
+    else if (k === 'gone' && Array.isArray(v)) for (const [id, at] of v) gone.set(id, at);
+  }
+  for (const m of msgs.sort((a, b) => a.time - b.time)) chats.get(m.chatId)?.messages.push(m);
+  if (recs.legacy) loadLegacy(recs.legacy); // fayl rejimi, eski ko'rinishdagi data.json
+  else if (!recs.size && store.kind === 'postgres' && fs.existsSync(DATA_FILE)) { // baza endi ulandi: diskdagi eski ma'lumot ko'chiriladi
+    try { loadLegacy(JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'))); console.log("data.json bazaga ko'chirildi"); } catch { /* buzilgan */ }
+  }
+  // Eski ma'lumotda vaqt yo'q: oxirgi xabar vaqti olinadi
+  for (const c of chats.values()) for (const m of c.messages) {
+    const u = users.get(m.from) || { name: m.from, lastSeen: 0 };
+    u.lastSeen = Math.max(u.lastSeen || 0, m.time);
+    users.set(m.from, u);
+  }
   if (!chats.has(GENERAL_ID)) {
     chats.set(GENERAL_ID, { id: GENERAL_ID, type: 'group', name: 'Umumiy', members: new Set(), messages: [] });
   }
+  refreshLibPaths();
+  scheduleSave();
 }
 let saveTimer = null;
+let saving = null;
+let saveAgain = false;
 function scheduleSave() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    const out = { chats: [...chats.values()].map((c) => ({ ...c, members: [...c.members] })),
-      users: [...users.values()].map(({ name, lastSeen, avatar, av }) => ({ name, lastSeen, avatar: avatar || null, av: av || 1 })) };
-    fs.writeFile(DATA_FILE, JSON.stringify(out), (err) => err && console.error('Saqlashda xato:', err));
-  }, 500);
+  saveTimer = setTimeout(runSave, 500);
 }
-load();
+// Saqlashlar navbat bilan bajariladi (bir vaqtda ikkitasi emas)
+async function runSave() {
+  clearTimeout(saveTimer);
+  if (saving) { saveAgain = true; return saving; }
+  saving = (async () => {
+    do {
+      saveAgain = false;
+      try { await store.save(snapshot()); } catch (err) {
+        console.error('Saqlashda xato:', err.message);
+        saveTimer = setTimeout(runSave, 5000); // baza vaqtincha javob bermasa, qayta uriniladi
+        break;
+      }
+    } while (saveAgain);
+  })();
+  try { await saving; } finally {
+    saving = null;
+    if (saveAgain) scheduleSave(); // tugash arafasida kelgan o'zgarish ham saqlansin
+  }
+}
+// Katta fayllar (rasm, ovoz, video) bazadan faqat kerak bo'lganda o'qiladi
+const hydrated = new Map(); // guruh -> Promise
+function hydrate(grp) {
+  if (!hydrated.has(grp)) {
+    const resolve = (rec) => {
+      if (rec.startsWith('c:')) return chats.get(rec.slice(2));
+      if (rec.startsWith('u:')) return users.get(rec.slice(2));
+      if (rec.startsWith('p:')) return packStore.get(rec.slice(2));
+      if (rec.startsWith('m:')) {
+        const c = chats.get(grp.slice(5));
+        const id = rec.slice(rec.lastIndexOf(':') + 1);
+        return c?.messages.find((m) => m.id === id);
+      }
+      return null;
+    };
+    hydrated.set(grp, store.hydrate(grp, resolve).catch((err) => {
+      console.error("Bazadan o'qib bo'lmadi:", err.message);
+      hydrated.delete(grp); // keyingi safar qayta uriniladi
+    }));
+  }
+  return hydrated.get(grp);
+}
+// Chatdagi rasm/video hali bazadan o'qilmagan bo'lsa, o'qiydi
+const loadChatMedia = (c) => (c.messages.some(hasPlaceholder) ? hydrate('chat:' + c.id) : null);
 
 // ---- 24 soatdan eski xabarlarni avtomatik o'chirish (chatlarning o'zi qoladi) ----
 const MESSAGE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -157,7 +262,7 @@ function pruneOldMessages() {
   const cutoff = Date.now() - MESSAGE_TTL_MS;
   let changed = false;
   for (const c of chats.values()) {
-    const kept = c.messages.filter((m) => m.time >= cutoff);
+    const kept = c.messages.filter((m) => m.time >= cutoff || m.id === c.pinned?.id); // mahkamlangan xabar qoladi
     if (kept.length !== c.messages.length) {
       c.messages = kept;
       changed = true;
@@ -174,7 +279,6 @@ function pruneOldMessages() {
   }
   if (packsChanged) savePackStore();
 }
-pruneOldMessages();
 setInterval(pruneOldMessages, 10 * 60 * 1000).unref();
 
 const directId = (a, b) => 'd:' + [a, b].sort().join('|');
@@ -182,7 +286,7 @@ const isMember = (c, name) => c.id === GENERAL_ID || c.members.has(name);
 const avaUrl = (u) => (u?.avatar ? `/lib/_ava/${encodeURIComponent(u.name)}?v=${u.av || 1}` : null);
 const groupAvaUrl = (c) => (c.avatar ? `/lib/_gava/${encodeURIComponent(c.id)}?v=${c.av || 1}` : null);
 const summary = (c) => ({ id: c.id, type: c.type, name: c.name, members: c.id === GENERAL_ID ? [] : [...c.members], bgv: c.bgv || 0,
-  avatar: groupAvaUrl(c), av: c.av || 0 });
+  avatar: groupAvaUrl(c), av: c.av || 0, pinned: c.pinned || null });
 // Ro'yxat uchun: oxirgi xabar va shu odam o'qimagan xabarlar soni
 // "Faqat o'zim uchun" o'chirilgan xabarlar shu odamga ko'rinmaydi
 const visibleTo = (m, name) => !(m.hiddenFor || []).includes(name);
@@ -250,6 +354,12 @@ function refreshChat(c) {
   }, 500));
 }
 const broadcastUsers = () => io.emit('users', publicUsers());
+// Mahkamlangan xabarni o'zgartirib, chatdagilarga xabar beradi. by — kim qildi (bo'lmasa, jim yangilanadi)
+function setPinned(c, pinned, by = null) {
+  if (pinned) c.pinned = pinned; else delete c.pinned;
+  scheduleSave();
+  emitTo(recipientsOf(c), 'message_pinned', { chatId: c.id, pinned: c.pinned || null, by });
+}
 const RING_MS = 45000;   // javob berilmasa, qo'ng'iroq shuncha vaqtdan keyin tugaydi
 const RESUME_MS = 15000; // internet uzilib qolsa, qo'ng'iroq darhol uzilmaydi: shuncha kutiladi
 // Qo'ng'iroq tugaganda chatga yoziladi: "📞 Qo'ng'iroq, 2:31" yoki "O'tkazib yuborilgan qo'ng'iroq"
@@ -351,6 +461,39 @@ function buildContent(m, restoring = false) {
 const digest = (v) => crypto.createHash('sha256').update(String(v)).digest();
 const passwordOk = (v) => !APP_PASSWORD || crypto.timingSafeEqual(digest(v || ''), digest(APP_PASSWORD));
 
+// ---- Shaxsiy PIN: har kim faqat o'z ismi bilan kiradi ----
+// PIN o'zi saqlanmaydi, faqat tuzli scrypt izi. Kirgandan keyin telefon kalit (token) oladi va keyingi safar
+// PINsiz kiradi; kalitning ham faqat izi saqlanadi.
+const PIN_RE = /^\d{4,8}$/;
+const scrypt = (pin, salt) => new Promise((ok, fail) => crypto.scrypt(String(pin), salt, 32, (e, k) => (e ? fail(e) : ok(k))));
+async function hashPin(pin) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  return `s1$${salt}$${(await scrypt(pin, salt)).toString('hex')}`;
+}
+async function pinOk(pin, stored) {
+  const [, salt, hash] = String(stored || '').split('$');
+  if (!salt || !hash || typeof pin !== 'string') return false;
+  return crypto.timingSafeEqual(await scrypt(pin, salt), Buffer.from(hash, 'hex'));
+}
+const tokenHash = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
+function issueToken(u) {
+  const token = crypto.randomBytes(24).toString('hex');
+  u.tokens = [...(u.tokens || []).slice(-9), { h: tokenHash(token), at: Date.now() }]; // 10 ta qurilmagacha
+  return token;
+}
+const tokenOk = (u, token) => typeof token === 'string' && token.length === 48 && (u?.tokens || []).some((t) => t.h === tokenHash(token));
+// PIN terib topishga urinishni to'xtatish: 5 marta xato — 15 daqiqa kutish
+const pinFails = new Map(); // ism -> { n, until }
+const LOCK_MS = 15 * 60 * 1000;
+// Ismning hamma qurilmalarini chiqarib yuboradi (PIN o'zgarganda yoki bekor qilinganda)
+function kickDevices(name, except, reason) {
+  for (const sid of socketsOf(name)) {
+    if (sid === except) continue;
+    io.to(sid).emit('session_ended', { reason });
+    io.sockets.sockets.get(sid)?.disconnect(true);
+  }
+}
+
 // Qo'ng'iroq uchun STUN/TURN. TURN kalitlari faqat serverda turadi, klientga vaqtinchalik ruxsat beriladi.
 const STUN = [
   { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
@@ -379,25 +522,67 @@ io.on('connection', (socket) => {
   let wrongTries = 0;
   let upload = null; // yuklanayotgan stiker to'plami
   const dropUpload = () => {
-    if (upload) fs.rmSync(path.join(LIB_DIR, upload.dir), { recursive: true, force: true });
+    if (upload) {
+      fs.rmSync(path.join(LIB_DIR, upload.dir), { recursive: true, force: true });
+      for (const p of upload.files) store.delBlobs(`f:${upload.dir}/${path.basename(p)}`).catch(() => {});
+    }
     upload = null;
   };
 
-  socket.on('register', async (data, ack = () => {}) => {
-    const { name: rawName, password } = data && typeof data === 'object' ? data : { name: data };
+  let myToken = null; // shu qurilmaning kaliti izi (chiqishda o'chiriladi)
+  const slow = (ms) => new Promise((r) => setTimeout(r, ms)); // terib topishni sekinlashtiradi
+  socket.on('register', async (data, reply = () => {}) => {
+    const { name: rawName, password, pin, newPin, token, v } = data && typeof data === 'object' ? data : { name: data };
+    // Telefonda eski ilova nusxasi qolgan bo'lsa, PIN maydoni yo'q: qayta ochish kerakligini aytamiz
+    const ack = (res) => reply(v !== 2 && (res.needPin || res.setPin)
+      ? { ...res, error: "Ilova yangilandi: endi PIN kod bilan kiriladi. Ilovani yopib, qayta oching." } : res);
     const name = String(rawName || '').trim().slice(0, 24).trim();
     if (name.length < 2) return ack({ ok: false, error: "Ism kamida 2 harf bo'lsin" });
-    if (!passwordOk(password)) {
-      wrongTries++;
-      await new Promise((r) => setTimeout(r, password ? 1000 : 0)); // terib topishni sekinlashtiradi
-      ack({ ok: false, needPassword: true, error: password ? "Parol noto'g'ri" : 'Suhbat parolini kiriting' });
-      if (wrongTries >= 8) socket.disconnect(true);
-      return;
+    let u = users.get(name);
+    let issued = null;
+    if (tokenOk(u, token)) {
+      myToken = tokenHash(token); // shu telefon avval kirgan: PIN so'ralmaydi
+    } else if (u?.pin) {
+      const fail = pinFails.get(name);
+      if (fail?.until > Date.now()) {
+        return ack({ ok: false, needPin: true, error: `PIN ko'p marta xato kiritildi. ${Math.ceil((fail.until - Date.now()) / 60000)} daqiqadan keyin urinib ko'ring` });
+      }
+      if (!pin) return ack({ ok: false, needPin: true, error: token ? 'Qayta kirish uchun PIN kodingizni kiriting' : 'PIN kodingizni kiriting' });
+      if (!(await pinOk(String(pin), u.pin))) {
+        wrongTries++;
+        const n = (fail?.n || 0) + 1;
+        pinFails.set(name, n >= 5 ? { n: 0, until: Date.now() + LOCK_MS } : { n, until: 0 });
+        await slow(1000);
+        ack({ ok: false, needPin: true, error: "PIN noto'g'ri" });
+        if (wrongTries >= 8) socket.disconnect(true);
+        return;
+      }
+      pinFails.delete(name);
+      issued = issueToken(u);
+    } else {
+      // Yangi ism yoki hali PIN qo'ymagan eski foydalanuvchi: suhbat paroli va yangi PIN kerak
+      if (!passwordOk(password)) {
+        wrongTries++;
+        await slow(password ? 1000 : 0);
+        ack({ ok: false, needPassword: true, error: password ? "Parol noto'g'ri" : 'Suhbat parolini kiriting' });
+        if (wrongTries >= 8) socket.disconnect(true);
+        return;
+      }
+      if (!PIN_RE.test(String(newPin || ''))) {
+        return ack({ ok: false, setPin: true, old: !!u,
+          error: u ? "Endi har kim o'z PIN kodi bilan kiradi. O'zingizga 4–8 raqamli PIN o'ylab toping" : "O'zingizga 4–8 raqamli PIN o'ylab toping" });
+      }
+      const hash = await hashPin(String(newPin));
+      u = users.get(name);
+      if (u?.pin) return ack({ ok: false, needPin: true, error: 'Bu ism band. PIN kodini kiriting' }); // shu orada boshqasi egallagan
+      if (!u) { u = { name, lastSeen: Date.now(), avatar: null }; users.set(name, u); }
+      u.pin = hash;
+      issued = issueToken(u);
     }
-    // Qayta ulanish (server qayta ishga tushishi, internet uzilishi) uchun ismni qayta olishga ruxsat beramiz.
-    // Suhbat paroli umumiy, shuning uchun ism egaligi alohida tekshirilmaydi.
+    if (issued) myToken = tokenHash(issued);
     if (me && me !== name) devices.get(me)?.delete(socket.id);
-    users.set(name, { ...users.get(name), name, lastSeen: Date.now(), avatar: users.get(name)?.avatar || null });
+    u.lastSeen = Date.now();
+    if (u.avatar === undefined) u.avatar = null;
     if (!devices.has(name)) devices.set(name, new Map());
     devices.get(name).set(socket.id, true);
     scheduleSave();
@@ -406,12 +591,46 @@ io.on('connection', (socket) => {
     ack({
       ok: true,
       name,
+      ...(issued ? { token: issued } : {}),
+      admin: ADMINS.includes(name),
       chats: [...chats.values()].filter((c) => isMember(c, name)).map((c) => summaryFor(c, name)),
       users: publicUsers(),
       fileKey: FILE_KEY,
       videoUrl: videoFor(name),
       appVersion: APP_VERSION,
     });
+  });
+
+  // Chiqish: shu telefonning kaliti bekor qilinadi
+  socket.on('logout', (data, ack = () => {}) => {
+    const u = me && users.get(me);
+    if (u && myToken) { u.tokens = (u.tokens || []).filter((t) => t.h !== myToken); scheduleSave(); }
+    ack({ ok: true });
+  });
+  // PIN ni o'zgartirish: eskisi kerak. Boshqa qurilmalardan chiqariladi.
+  socket.on('change_pin', async ({ pin, newPin } = {}, ack = () => {}) => {
+    const u = me && users.get(me);
+    if (!u) return ack({ ok: false });
+    if (!PIN_RE.test(String(newPin || ''))) return ack({ ok: false, error: "Yangi PIN 4–8 raqamdan iborat bo'lsin" });
+    if (u.pin && !(await pinOk(String(pin || ''), u.pin))) { await slow(1000); return ack({ ok: false, error: "Hozirgi PIN noto'g'ri" }); }
+    u.pin = await hashPin(String(newPin));
+    u.tokens = [];
+    const token = issueToken(u);
+    myToken = tokenHash(token);
+    scheduleSave();
+    kickDevices(me, socket.id, 'pin_changed');
+    ack({ ok: true, token });
+  });
+  // Admin (ADMINS) PIN ni unutgan odamning PIN ini bekor qiladi: u keyingi kirishda yangisini o'ylaydi
+  socket.on('reset_pin', ({ name } = {}, ack = () => {}) => {
+    const u = users.get(name);
+    if (!me || !ADMINS.includes(me) || !u) return ack({ ok: false, error: "Ruxsat yo'q" });
+    delete u.pin;
+    u.tokens = [];
+    pinFails.delete(name);
+    scheduleSave();
+    kickDevices(name, name === me ? socket.id : null, 'pin_reset');
+    ack({ ok: true });
   });
 
   socket.on('open_direct', (to, ack) => {
@@ -439,10 +658,11 @@ io.on('connection', (socket) => {
     ack({ ok: true, chat: summary(chat) });
   });
 
-  socket.on('history', (chatId, ack) => {
+  socket.on('history', async (chatId, ack) => {
     const c = chats.get(chatId);
     if (!me || !c || !isMember(c, me)) return ack({ ok: false, messages: [] });
     pruneOldMessages();
+    await loadChatMedia(c);
     ack({ ok: true, messages: messagesFor(c, me) });
   });
 
@@ -573,13 +793,20 @@ io.on('connection', (socket) => {
     fs.mkdirSync(path.join(LIB_DIR, upload.dir), { recursive: true });
     ack({ ok: true });
   });
-  socket.on('set_file', (data, ack = () => {}) => {
+  socket.on('set_file', async (data, ack = () => {}) => {
     const { ext, bytes } = data || {};
     if (!upload || !Buffer.isBuffer(bytes) || !Object.hasOwn(SIGNATURES, ext)) return ack({ ok: false });
     if (upload.files.length >= MAX_SET_STICKERS || bytes.length > MAX_UPLOAD_BYTES
       || userBytes() + upload.bytes + bytes.length > MAX_USER_BYTES || !SIGNATURES[ext](bytes)) return ack({ ok: false });
     const file = `${String(upload.files.length + 1).padStart(3, '0')}.${ext}`; // nomni server beradi
-    fs.writeFileSync(path.join(LIB_DIR, upload.dir, file), bytes);
+    const up = upload;
+    fs.writeFileSync(path.join(LIB_DIR, up.dir, file), bytes);
+    // Disk server qayta ishga tushganda o'chadi: nusxa bazaga ham yoziladi
+    try { await store.putBlob(`f:${up.dir}/${file}`, ['b64'], bytes.toString('base64')); } catch (err) {
+      console.error('Stiker bazaga yozilmadi:', err.message);
+      return ack({ ok: false });
+    }
+    if (upload !== up) return ack({ ok: false });
     upload.files.push(`/lib/${upload.dir}/${file}`);
     upload.bytes += bytes.length;
     ack({ ok: true });
@@ -605,6 +832,7 @@ io.on('connection', (socket) => {
       const file = path.join(LIB_DIR, set.id.slice(4), path.basename(p));
       try { set.bytes -= fs.statSync(file).size; } catch { /* fayl allaqachon yo'q */ }
       fs.rmSync(file, { force: true });
+      store.delBlobs(`f:${set.id.slice(4)}/${path.basename(p)}`).catch(() => {});
     }
     set.stickers = set.stickers.filter((p) => !gone.includes(p));
     if (set.stickers.length === 0) {
@@ -618,6 +846,7 @@ io.on('connection', (socket) => {
     const set = userSets.find((s) => s.id === (data || {}).id && s.owner === me);
     if (!me || !set) return ack({ ok: false });
     fs.rmSync(path.join(LIB_DIR, set.id.slice(4)), { recursive: true, force: true });
+    for (const p of set.stickers) store.delBlobs(`f:${set.id.slice(4)}/${path.basename(p)}`).catch(() => {});
     userSets = userSets.filter((s) => s !== set);
     saveUserSets();
     ack({ ok: true });
@@ -644,8 +873,9 @@ io.on('connection', (socket) => {
     }
     ack({ ok: true });
   });
-  socket.on('get_pack', (data, ack = () => {}) => {
+  socket.on('get_pack', async (data, ack = () => {}) => {
     const p = me && packStore.get(String((data || {}).id));
+    if (p && hasPlaceholder(p.stickers)) await hydrate('p:' + p.id);
     ack(p ? { ok: true, pack: { id: p.id, name: p.name, stickers: p.stickers } } : { ok: false });
   });
 
@@ -668,6 +898,22 @@ io.on('connection', (socket) => {
     scheduleSave();
     const recipients = c.id === GENERAL_ID ? [...users.keys()] : [...c.members];
     emitTo(recipients, 'message_edited', { chatId: c.id, id: msg.id, text: newText });
+    if (c.pinned?.id === msg.id) setPinned(c, { ...c.pinned, preview: previewOf(msg) });
+    ack({ ok: true });
+  });
+
+  // Xabarni chat tepasida mahkamlash (msgId: null — olib tashlash). Chatdagi istalgan a'zo qila oladi.
+  socket.on('pin_message', ({ chatId, msgId } = {}, ack = () => {}) => {
+    const c = chats.get(chatId);
+    if (!me || !c || !isMember(c, me)) return ack({ ok: false });
+    if (msgId === null) {
+      if (!c.pinned) return ack({ ok: true });
+      setPinned(c, null, me);
+      return ack({ ok: true });
+    }
+    const msg = c.messages.find((x) => x.id === msgId);
+    if (!msg || !visibleTo(msg, me)) return ack({ ok: false, error: 'Xabar topilmadi' });
+    setPinned(c, { id: msg.id, from: msg.from, kind: msg.kind, preview: previewOf(msg) || '…', time: msg.time, by: me, at: Date.now() }, me);
     ack({ ok: true });
   });
 
@@ -688,6 +934,7 @@ io.on('connection', (socket) => {
       if (msg.from !== me) return ack({ ok: false, error: "Faqat o'z xabaringizni hamma uchun o'chirish mumkin" });
       c.messages = c.messages.filter((x) => x !== msg);
       gone.set(msg.id, Date.now());
+      if (c.pinned?.id === msg.id) setPinned(c, null);
       for (const x of c.messages) {
         if (x.reply && x.reply.id === msg.id) x.reply.preview = "🗑 O'chirilgan xabar";
       }
@@ -754,9 +1001,10 @@ io.on('connection', (socket) => {
     emitTo(recipientsOf(c), 'chat_bg', { chatId: c.id, bg: clean, bgv: c.bgv, by: me, quiet: !!restore });
     ack({ ok: true });
   });
-  socket.on('get_chat_bg', ({ chatId } = {}, ack = () => {}) => {
+  socket.on('get_chat_bg', async ({ chatId } = {}, ack = () => {}) => {
     const c = chats.get(chatId);
     if (!me || !c || !isMember(c, me)) return ack({ ok: false });
+    if (isPlaceholder(c.bg?.image)) await hydrate('c:' + c.id);
     ack({ ok: true, bg: c.bg || null, bgv: c.bgv || 0 });
   });
 
@@ -885,4 +1133,22 @@ io.on('connection', (socket) => {
   });
 });
 
-server.listen(PORT, () => console.log(`Server ishga tushdi: http://localhost:${PORT}`));
+// Avval ma'lumot yuklanadi, keyin server ulanishlarni qabul qiladi
+load().then(() => {
+  pruneOldMessages();
+  server.listen(PORT, () => console.log(`Server ishga tushdi: http://localhost:${PORT} (saqlash: ${store.kind === 'postgres' ? 'baza' : 'fayl'})`));
+}).catch((err) => {
+  console.error('Server ishga tushmadi:', err.message);
+  process.exit(1);
+});
+// Render server uxlatish yoki yangilashdan oldin SIGTERM yuboradi: oxirgi o'zgarishlar saqlab qolinadi
+let closing = false;
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, async () => {
+    if (closing) return;
+    closing = true;
+    await runSave();
+    await store.end().catch(() => {});
+    process.exit(0);
+  });
+}
