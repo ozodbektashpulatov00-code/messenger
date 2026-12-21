@@ -83,7 +83,15 @@ Fayllar `library/<papka>/` ichida (`.tgs`, `.webm`, `.webp`). Server ularni `/li
 
 Foydalanuvchi ilovadagi **"＋ To'plam yuklash"** tugmasi bilan ham to'plam qo'sha oladi (bitta to'plamning `.tgs/.webm/.webp/.png` fayllarini tanlaydi, 120 tagacha, har biri 1 MB gacha). Ular `library/u…/` va `library/user-sets.json`da saqlanadi, egasi o'chira oladi.
 
-Stiker paneli: yuqorida rasmli bo'limlar (⭐ sevimlilar, 👤 mening stikerlarim, to'plamlar, ＋ yuklash). Stikerni bosib turish yoki o'ng tugma katta ko'rinishni ochadi. Oxirgilar va sevimlilar brauzerda saqlanadi (IndexedDB: recentStickers, favStickers). To'plamga ixtiyoriy icon maydoni berish mumkin.
+Stiker paneli (Telegram namunasida): yuqorida 🔍 qidiruv, ⭐ sevimlilar, 👤 mening stikerlarim, to'plamlar, ＋ yuklash va ⚙ to'plamlarni boshqarish. Stikerni bosib turish yoki o'ng tugma katta ko'rinishni ochadi (yuborish, sevimli, emoji biriktirish).
+
+- **Serverda saqlash:** sevimlilar, oxirgilar, to'plamlar tartibi/yashirilganlari va shaxsiy emojilar har foydalanuvchi uchun serverda (`s:<ism>` yozuvi) turadi, telefonda esa nusxasi (IndexedDB). Yangi telefonga kirganda o'zi tiklanadi, bir telefonda o'zgarsa boshqasiga ham keladi (`stk_get`, `stk_set`, `stk_changed`). O'zi yuklagan rasm-stikerlar bir marta, sha256 izi bilan saqlanadi (`sd:<iz>`, `stk_put`, `stk_data`); hech kimning ro'yxatida qolmagani o'chiriladi. «Mening stikerlarim» hajmi katta bo'lgani uchun hali faqat telefonda.
+- **Emoji:** stikerga emoji biriktiriladi. Tayyor to'plamlarda admin (`ADMINS`), o'z to'plamida egasi qo'ygani hammaga ko'rinadi (`stk_tag_shared`, `tags` yozuvi), boshqa hollarda faqat o'ziga. Xabar maydoniga bitta emoji yozilsa, mos stikerlar tepada chiqadi; 🔍 bo'limida emoji, so'z (kulgi, salom, rahmat...) yoki to'plam nomi bo'yicha qidiriladi.
+- **To'plam yuklash (＋):** 🗜 ZIP (ichidagi har papka — alohida to'plam; brauzerning o'zida ochiladi), 📂 papka tanlash (kompyuterda; har ichki papka — alohida to'plam) yoki 📁 fayllar (bitta to'plam). .jpg/.gif va 1 MB dan katta rasmlar webp ga aylantiriladi; 120 tadan ortig'i keyingi to'plamga o'tadi.
+- **⚙ To'plamlar:** ⬆⬇ tartib, 🙈 yashirish / 👁 qaytarish, 📤 do'stga yuborish (kartochka; do'st bir bosishda qo'shadi).
+- **Rasmdan stiker yasash:** `public/sticker-editor.js` (kerak bo'lganda yuklanadi): joylash, kattalashtirish, burish, oddiy fonni bir bosishda olib tashlash, o'chirg'ich/tiklash cho'tkasi, matn, oq hoshiya. Natija 512 px gacha shaffof webp. «Mening stikerlarim» ＋ tugmasidan yoki rasm xabarining menyusidan («✂️ Stiker yasash») ochiladi.
+
+To'plamga ixtiyoriy icon maydoni berish mumkin.
 
 ## Socket hodisalari
 Klient → server: `register` (`name`, `password`, `pin` yoki `newPin`, `token`, `v: 2`), `open_direct`, `create_group`, `history`, `send_message`, `edit_message`, `mark_read`, `get_library`, `set_start`, `set_file`, `set_finish`, `set_delete`, `has_pack`, `save_pack`, `get_pack`, `call_invite`, `call_accept`, `call_reject`, `call_end`, `call_signal`.

@@ -141,6 +141,45 @@ const PACKS_FILE = DATA_FILE.replace(/\.json$/, '') + '-packs.json';
 const packStore = new Map(); // id -> { id, name, stickers, owner, sig, at }
 const savePackStore = () => scheduleSave();
 
+// ---- Stiker sozlamalari har kimning o'zida emas, serverda (Telegram'dagi kabi): yangi telefonda ham qoladi ----
+// 's:<ism>' — sevimlilar, oxirgilar, to'plamlar tartibi va shaxsiy emoji belgilari.
+// Ro'yxatlarda tayyor stiker manzili ('/lib/..') yoki o'zi yuklagan rasm izi ('h:<sha256>') turadi;
+// rasmning o'zi bir marta 'sd:<iz>' yozuvida saqlanadi (bir xil rasm qayta yozilmaydi).
+const stickerState = new Map(); // ism -> { favs, recent, prefs, tags, at }
+const stickerData = new Map();  // iz -> { h, d, at }
+let sharedTags = {};            // stiker -> emoji (to'plam egasi yoki admin qo'ygan, hamma ko'radi)
+const MAX_FAVS = 200;
+const MAX_RECENT = 32;
+const MAX_TAGS = 3000;
+const LIB_FILE_RE = /^\/lib\/[a-z0-9]{2,40}\/\d{3}\.(tgs|webm|webp|png)$/;
+const HASH_RE = /^h:[0-9a-f]{40}$/;
+const stickerHash = (data) => crypto.createHash('sha256').update(data).digest('hex').slice(0, 40);
+const cleanEmoji = (v) => (String(v || '').match(/\p{Extended_Pictographic}/gu) ? String(v).replace(/[^\p{Extended_Pictographic}\u200D\uFE0F\u{1F3FB}-\u{1F3FF}]/gu, '').slice(0, 32) : '');
+const okId = (id) => typeof id === 'string' && (LIB_FILE_RE.test(id) || (HASH_RE.test(id) && stickerData.has(id.slice(2))));
+const cleanIds = (list, max) => (Array.isArray(list) ? [...new Set(list.filter(okId))].slice(0, max) : []);
+const cleanStrList = (list, max) => (Array.isArray(list) ? [...new Set(list.filter((x) => typeof x === 'string' && x.length <= 300))].slice(0, max) : []);
+function cleanTags(obj, allow = okId) {
+  const out = {};
+  if (!obj || typeof obj !== 'object') return out;
+  for (const [id, v] of Object.entries(obj).slice(0, MAX_TAGS)) {
+    const e = cleanEmoji(v);
+    if (e && allow(id)) out[id] = e;
+  }
+  return out;
+}
+// Hech kimning ro'yxatida qolmagan rasmlar o'chiriladi (yangi yuklangani 15 daqiqa kutadi)
+function pruneStickerData() {
+  const used = new Set();
+  for (const st of stickerState.values()) {
+    for (const id of [...st.favs, ...st.recent]) if (id.startsWith('h:')) used.add(id.slice(2));
+  }
+  let changed = false;
+  for (const [h, e] of stickerData) {
+    if (!used.has(h) && Date.now() - (e.at || 0) > 15 * 60 * 1000) { stickerData.delete(h); changed = true; }
+  }
+  if (changed) scheduleSave();
+}
+
 // Stikerlar to'plamini tekshiradi. Noto'g'ri bo'lsa null.
 function cleanSet(p, maxCount) {
   if (!p || typeof p !== 'object') return null;
@@ -167,6 +206,9 @@ function snapshot() {
   for (const p of packStore.values()) r.set('p:' + p.id, { obj: p });
   for (const w of wpImages.values()) r.set(`w:${w.chatId}:${w.id}`, { obj: w, grp: `w:${w.chatId}:${w.id}` });
   r.set('sets', { obj: userSets });
+  for (const [name, st] of stickerState) r.set('s:' + name, { obj: { ...st, name } });
+  for (const e of stickerData.values()) r.set('sd:' + e.h, { obj: e, grp: 'sd:' + e.h });
+  r.set('tags', { obj: sharedTags });
   r.set('gone', { obj: [...gone] });
   return r;
 }
@@ -197,6 +239,9 @@ async function load() {
     else if (k.startsWith('m:')) msgs.push(v);
     else if (k.startsWith('w:')) wpImages.set(`${v.chatId}/${v.id}`, v);
     else if (k === 'sets' && Array.isArray(v)) userSets = v;
+    else if (k.startsWith('sd:')) stickerData.set(v.h, v);
+    else if (k.startsWith('s:')) { const { name, ...st } = v; stickerState.set(name, st); }
+    else if (k === 'tags' && v && typeof v === 'object') sharedTags = v;
     else if (k === 'gone' && Array.isArray(v)) for (const [id, at] of v) gone.set(id, at);
   }
   for (const m of msgs.sort((a, b) => a.time - b.time)) chats.get(m.chatId)?.messages.push(m);
@@ -250,6 +295,7 @@ function hydrate(grp) {
       if (rec.startsWith('c:')) return chats.get(rec.slice(2));
       if (rec.startsWith('u:')) return users.get(rec.slice(2));
       if (rec.startsWith('p:')) return packStore.get(rec.slice(2));
+      if (rec.startsWith('sd:')) return stickerData.get(rec.slice(3));
       if (rec.startsWith('w:')) { const [chatId, id] = [rec.slice(2, rec.lastIndexOf(':')), rec.slice(rec.lastIndexOf(':') + 1)]; return wpImages.get(`${chatId}/${id}`); }
       if (rec.startsWith('m:')) {
         const c = chats.get(grp.slice(5));
@@ -290,6 +336,7 @@ function pruneOldMessages() {
     }
   }
   if (packsChanged) savePackStore();
+  pruneStickerData();
 }
 setInterval(pruneOldMessages, 10 * 60 * 1000).unref();
 
@@ -456,6 +503,9 @@ function buildContent(m, restoring = false) {
     case 'voice':
       return isDataUrl(m.audio, 'audio/') ? { audio: m.audio, duration: clampDuration(m.duration) } : null;
     case 'pack': {
+      // Serverdagi to'plamni ulashish: faqat havolasi yuboriladi, do'st bir bosishda o'ziga qo'shadi
+      const lib = m.pack && typeof m.pack.id === 'string' && m.pack.id.startsWith('lib:') && allSets().find((x) => x.id === m.pack.id);
+      if (lib) return { pack: { id: lib.id, name: lib.name, stickers: lib.stickers.slice(0, MAX_PACK_STICKERS), lib: true } };
       const set = cleanSet(m.pack, MAX_PACK_STICKERS);
       return set ? { pack: set } : null;
     }
@@ -891,6 +941,68 @@ io.on('connection', (socket) => {
     const p = me && packStore.get(String((data || {}).id));
     if (p && hasPlaceholder(p.stickers)) await hydrate('p:' + p.id);
     ack(p ? { ok: true, pack: { id: p.id, name: p.name, stickers: p.stickers } } : { ok: false });
+  });
+
+  // ---- Stiker sozlamalarini sinxronlash (sevimlilar, oxirgilar, tartib, emoji) ----
+  socket.on('stk_get', (data, ack = () => {}) => {
+    if (!me) return ack({ ok: false });
+    const st = stickerState.get(me);
+    ack({ ok: true, state: st ? { favs: st.favs, recent: st.recent, prefs: st.prefs, tags: st.tags, at: st.at } : null, shared: sharedTags });
+  });
+  // Qaysi rasmlar serverda yo'q
+  socket.on('stk_has', (data, ack = () => {}) => {
+    const list = Array.isArray(data?.hashes) ? data.hashes.slice(0, 300) : [];
+    ack({ missing: me ? list.filter((h) => typeof h === 'string' && !stickerData.has(h)) : list });
+  });
+  socket.on('stk_put', (data, ack = () => {}) => {
+    const d = data?.data;
+    if (!me || typeof d !== 'string' || d.length > MAX_IMAGE_CHARS || !STICKER_RE.test(d)) return ack({ ok: false });
+    const h = stickerHash(d);
+    if (!stickerData.has(h)) { stickerData.set(h, { h, d, at: Date.now() }); scheduleSave(); }
+    ack({ ok: true, h });
+  });
+  socket.on('stk_data', async (data, ack = () => {}) => {
+    const list = Array.isArray(data?.hashes) ? data.hashes.slice(0, 40) : [];
+    const out = {};
+    if (me) {
+      for (const h of list) {
+        const e = stickerData.get(h);
+        if (!e) continue;
+        if (isPlaceholder(e.d)) await hydrate('sd:' + h);
+        if (!isPlaceholder(e.d)) out[h] = e.d;
+      }
+    }
+    ack(out);
+  });
+  socket.on('stk_set', (data, ack = () => {}) => {
+    if (!me || !data || typeof data !== 'object') return ack({ ok: false });
+    const st = stickerState.get(me) || { favs: [], recent: [], prefs: {}, tags: {} };
+    if ('favs' in data) st.favs = cleanIds(data.favs, MAX_FAVS);
+    if ('recent' in data) st.recent = cleanIds(data.recent, MAX_RECENT);
+    if ('prefs' in data) {
+      const p = data.prefs || {};
+      st.prefs = {
+        hiddenSets: cleanStrList(p.hiddenSets, 300), addedSets: cleanStrList(p.addedSets, 300),
+        hiddenStickers: cleanStrList(p.hiddenStickers, 3000).filter((x) => LIB_FILE_RE.test(x)), order: cleanStrList(p.order, 300),
+      };
+    }
+    if ('tags' in data) st.tags = cleanTags(data.tags, (id) => LIB_FILE_RE.test(id) || HASH_RE.test(id));
+    st.at = Date.now();
+    stickerState.set(me, st);
+    scheduleSave();
+    for (const sid of socketsOf(me)) if (sid !== socket.id) io.to(sid).emit('stk_changed');
+    ack({ ok: true, at: st.at });
+  });
+  // Hamma uchun emoji: o'z to'plamining egasi, tayyor to'plamlarda esa admin qo'yadi
+  socket.on('stk_tag_shared', (data, ack = () => {}) => {
+    const id = String(data?.id || '');
+    const set = me && allSets().find((x) => x.stickers.includes(id));
+    if (!set || !(set.owner ? set.owner === me : ADMINS.includes(me))) return ack({ ok: false, error: "Ruxsat yo'q" });
+    const e = cleanEmoji(data.emoji);
+    if (e) sharedTags[id] = e; else delete sharedTags[id];
+    scheduleSave();
+    io.emit('tags_changed', { id, emoji: e });
+    ack({ ok: true });
   });
 
   // Faqat o'zi yozgan matnli xabarni tahrirlash mumkin
