@@ -439,7 +439,9 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
         <button id="pickDel" class="red" hidden>🗑 O'chirish</button>
         <button id="pickCancel" class="gray" hidden>✕</button>
       </div>
-      <input type="file" id="setFile" accept=".tgs,.webm,.webp,.png" multiple hidden>
+      <input type="file" id="setFile" accept=".tgs,.webm,.webp,.png,.jpg,.jpeg,.gif" multiple hidden>
+      <input type="file" id="dirFile" webkitdirectory multiple hidden>
+      <input type="file" id="zipFile" accept=".zip,application/zip,application/x-zip-compressed" hidden>
       <div id="tabBody">
       <div id="recentBox" hidden>
         <div class="recent-head"><span>🕘 Oxirgi yuborilganlar</span><button id="recentClear" class="gray">Tozalash</button></div>
@@ -520,7 +522,19 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
     <div class="set-head"><h3>Stiker to'plamlari</h3><button id="setsClose" class="icon-btn" aria-label="Yopish"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button></div>
     <p class="hint">⬆⬇ — paneldagi tartib. 🙈 — paneldan yashirish (keyin 👁 bilan qaytadi). 📤 — do'stga yuborish.</p>
     <div id="setsList"></div>
-    <button id="setsUpload" class="gray">＋ Yangi to'plam yuklash (.tgs, .webm, .webp, .png)</button>
+    <button id="setsUpload" class="gray">＋ Yangi to'plam yuklash</button>
+  </div>
+</div>
+
+<!-- To'plam yuklash turi -->
+<div id="uploadBox" class="sheet">
+  <div class="card">
+    <h3>To'plam yuklash</h3>
+    <button id="upZip">🗜 ZIP fayl: ichidagi har papka — alohida to'plam</button>
+    <button id="upDir" class="gray">📂 Papka tanlash: har ichki papka — alohida to'plam</button>
+    <button id="upFiles" class="gray">📁 Fayllar: hammasi bitta to'plam</button>
+    <p class="hint">Telefonda ZIP qulay: fayl menejerida papkalarni belgilab «Siqish» (ZIP) qiling, keyin shu ZIP ni tanlang. Papka tanlash kompyuterda ishlaydi. Fayl turlari: .tgs, .webm, .webp, .png, .jpg, .gif. Bitta to'plamga 120 tagacha stiker sig'adi, ko'pi keyingi to'plamga o'tadi.</p>
+    <button id="upCancel" class="gray">Bekor qilish</button>
   </div>
 </div>
 
@@ -1466,7 +1480,7 @@ document.addEventListener('click', (e) => {
     return;
   }
   // Panellar faqat tashqariga yoki o'z tugmasiga bosilganda yopiladi
-  if ($('stickerPanel').classList.contains('open') && !t.closest('#stickerPanel,#stickerBtn,#peekBox,#setsBox,#makeBox,#fwdBox,.stk-editor')) closePanels();
+  if ($('stickerPanel').classList.contains('open') && !t.closest('#stickerPanel,#stickerBtn,#peekBox,#setsBox,#makeBox,#uploadBox,#fwdBox,.stk-editor')) closePanels();
   if ($('emojiPanel').classList.contains('open') && !t.closest('#emojiPanel,#composer')) closePanels();
 }, true);
 document.addEventListener('keydown', (e) => {
@@ -2140,7 +2154,7 @@ function renderTabs() {
     b.append(icon);
     if (id === 'sets') { delete b.dataset.tab; b.dataset.tool = 'sets'; }
     b.onclick = id === 'sets' ? openSetsBox
-      : id ? () => { stickerTab = id; picking = null; renderTab(); if (id === 'search') $('stkSearch').focus(); } : () => $('setFile').click();
+      : id ? () => { stickerTab = id; picking = null; renderTab(); if (id === 'search') $('stkSearch').focus(); } : openUploadBox;
     tabs.appendChild(b);
   };
   add('search', 'Qidirish', '🔍');
@@ -2305,29 +2319,152 @@ $('editFile').onchange = () => {
   if (f) makeStickerFrom(f);
 };
 // Bitta to'plamning fayllarini tanlab yuklash: serverda saqlanadi, ikkala tomon ham ko'radi
-$('setFile').onchange = async () => {
-  const files = [...$('setFile').files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-  $('setFile').value = '';
-  if (files.length === 0) return;
-  const name = (prompt("To'plam nomi:") || '').trim().slice(0, 40);
-  if (!name) return;
-  if (files.length > MAX_SET_STICKERS) alert(`Bitta to'plamga ${MAX_SET_STICKERS} tagacha stiker sig'adi`);
+// ---------- To'plam yuklash: fayllar, papkalar yoki ZIP (har papka — alohida to'plam) ----------
+function openUploadBox() { $('uploadBox').style.display = 'flex'; }
+const closeUploadBox = () => { $('uploadBox').style.display = 'none'; };
+$('upCancel').onclick = closeUploadBox;
+$('uploadBox').onclick = (e) => { if (e.target === $('uploadBox')) closeUploadBox(); };
+$('upFiles').onclick = () => { closeUploadBox(); $('setFile').click(); };
+$('upDir').onclick = () => { closeUploadBox(); $('dirFile').click(); };
+$('upZip').onclick = () => { closeUploadBox(); $('zipFile').click(); };
+
+const SET_EXTS = ['tgs', 'webm', 'webp', 'png', 'jpg', 'jpeg', 'gif'];
+const extOf = (name) => (name.split('.').pop() || '').toLowerCase();
+const okSetFile = (path) => {
+  const parts = path.split('/');
+  const base = parts[parts.length - 1];
+  return !base.startsWith('.') && !parts.includes('__MACOSX') && SET_EXTS.includes(extOf(base));
+};
+const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
+// Fayllarni papkasi bo'yicha to'plamlarga ajratadi. items: [{ path, get }] (get() -> Blob)
+function groupByFolder(items, rootName) {
+  const groups = new Map();
+  for (const it of items) {
+    const parts = it.path.split('/').filter(Boolean);
+    const name = parts.pop();
+    const dir = parts.join('/');
+    if (!groups.has(dir)) groups.set(dir, []);
+    groups.get(dir).push({ name, get: it.get });
+  }
+  const out = [];
+  for (const [dir, files] of [...groups].sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }))) {
+    const title = (dir.split('/').pop() || rootName || "Yangi to'plam").trim().slice(0, 36) || "Yangi to'plam";
+    files.sort(byName);
+    for (let i = 0; i < files.length; i += MAX_SET_STICKERS) {
+      const part = i / MAX_SET_STICKERS;
+      out.push({ name: part ? `${title} ${part + 1}` : title, files: files.slice(i, i + MAX_SET_STICKERS) });
+    }
+  }
+  return out;
+}
+
+// ZIP faylni brauzerning o'zida ochadi (qo'shimcha kutubxonasiz): siqilmagan va oddiy siqilgan fayllar
+async function readZip(file) {
+  const buf = new Uint8Array(await file.arrayBuffer());
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  let end = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) { end = i; break; }
+  }
+  if (end < 0) throw new Error('not-zip');
+  const count = dv.getUint16(end + 10, true);
+  let p = dv.getUint32(end + 16, true);
+  const items = [];
+  for (let k = 0; k < count && p + 46 <= buf.length; k++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const flags = dv.getUint16(p + 8, true), method = dv.getUint16(p + 10, true);
+    const csize = dv.getUint32(p + 20, true), usize = dv.getUint32(p + 24, true);
+    const nlen = dv.getUint16(p + 28, true), xlen = dv.getUint16(p + 30, true), clen = dv.getUint16(p + 32, true);
+    const off = dv.getUint32(p + 42, true);
+    const path = new TextDecoder().decode(buf.subarray(p + 46, p + 46 + nlen)).replace(/\\/g, '/');
+    p += 46 + nlen + xlen + clen;
+    if (path.endsWith('/') || flags & 1 || ![0, 8].includes(method) || usize > 8 * 1024 * 1024 || !okSetFile(path)) continue;
+    items.push({
+      path,
+      get: async () => {
+        const start = off + 30 + dv.getUint16(off + 26, true) + dv.getUint16(off + 28, true);
+        const raw = new Blob([buf.subarray(start, start + csize)]);
+        if (method === 0) return raw;
+        return new Response(raw.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+      },
+    });
+  }
+  return items;
+}
+
+// Faylni serverga mos ko'rinishga keltiradi: tayyor turi bo'lsa o'zi, aks holda rasm webp ga aylantiriladi
+async function prepSetFile(name, blob) {
+  const ext = extOf(name);
+  if (['tgs', 'webm', 'webp', 'png'].includes(ext) && blob.size <= 1024 * 1024) return { ext, bytes: await blob.arrayBuffer() };
+  if (!['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) return null;
+  const m = /^data:image\/(webp|png);base64,(.+)$/.exec(await imageToSticker(blob));
+  if (!m) return null;
+  const bin = atob(m[2]);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return { ext: m[1], bytes: bytes.buffer };
+}
+// Bitta to'plamni serverga yuklaydi. Natija: { ok, id, added, skipped, error }
+async function uploadSet(name, files, label = '') {
   const start = await emitAsync('set_start', { name });
-  if (!start.ok) return alert(start.error);
-  const take = files.slice(0, MAX_SET_STICKERS);
-  let skipped = 0;
-  for (let i = 0; i < take.length; i++) {
-    showBusy(`Yuklanmoqda... ${i + 1}/${take.length}`);
-    const ext = take[i].name.split('.').pop().toLowerCase();
-    const res = await emitAsync('set_file', { ext, bytes: await take[i].arrayBuffer() });
-    if (!res.ok) skipped++;
+  if (!start?.ok) return { ok: false, error: start?.error || "Yuklab bo'lmadi" };
+  let added = 0, skipped = 0;
+  for (let i = 0; i < files.length; i++) {
+    showBusy(`${label}Yuklanmoqda: «${name}» ${i + 1}/${files.length}`);
+    try {
+      const f = await prepSetFile(files[i].name, await files[i].get());
+      const res = f && await emitAsync('set_file', f);
+      if (res?.ok) added++; else skipped++;
+    } catch { skipped++; }
+  }
+  const done = await emitAsync('set_finish', null);
+  return done?.ok ? { ok: true, id: done.id, added, skipped } : { ok: false, error: done?.error, added: 0, skipped };
+}
+// Bir nechta to'plamni ketma-ket yuklaydi va natijani aytadi
+async function uploadSets(groups) {
+  if (!groups.length) return alert("Stiker fayli topilmadi (.tgs, .webm, .webp, .png, .jpg, .gif)");
+  const list = groups.slice(0, 20).map((g) => `• ${g.name} — ${g.files.length} ta`).join('\n');
+  const more = groups.length > 20 ? `\n... yana ${groups.length - 20} ta` : '';
+  if (!confirm(`${groups.length} ta to'plam topildi:\n${list}${more}\n\nYuklaymi?`)) return;
+  let made = 0, skipped = 0, lastId = null, error = '';
+  for (let i = 0; i < groups.length; i++) {
+    const res = await uploadSet(groups[i].name, groups[i].files, groups.length > 1 ? `${i + 1}/${groups.length} · ` : '');
+    skipped += res.skipped || 0;
+    if (res.ok) { made++; lastId = res.id; } else { error = res.error || ''; if (/chegara/.test(error)) break; }
   }
   hideBusy();
-  const done = await emitAsync('set_finish', null);
-  if (!done.ok) return alert(done.error);
-  wantedSet = done.id;
-  loadLibrary();
-  if (skipped) alert(`${skipped} ta fayl qo'shilmadi (turi yoki hajmi mos emas)`);
+  if (lastId) { wantedSet = lastId; loadLibrary(); }
+  let msg = made === groups.length ? `✓ ${made} ta to'plam qo'shildi` : `${made} ta to'plam qo'shildi, ${groups.length - made} tasi qo'shilmadi${error ? ` (${error})` : ''}`;
+  if (skipped) msg += `\n${skipped} ta fayl o'tkazib yuborildi (turi yoki hajmi mos emas)`;
+  if (made === groups.length && !skipped) notice(msg); else alert(msg);
+}
+
+$('setFile').onchange = async () => {
+  const files = [...$('setFile').files];
+  $('setFile').value = '';
+  if (files.length === 0) return;
+  const name = (prompt("To'plam nomi:") || '').trim().slice(0, 36);
+  if (!name) return;
+  const groups = groupByFolder(files.filter((f) => okSetFile(f.name)).map((f) => ({ path: f.name, get: () => f })), name);
+  groups.forEach((g, i) => { g.name = i ? `${name} ${i + 1}` : name; });
+  uploadSets(groups);
+};
+$('dirFile').onchange = () => {
+  const files = [...$('dirFile').files];
+  $('dirFile').value = '';
+  const items = files.map((f) => ({ path: f.webkitRelativePath || f.name, get: () => f })).filter((x) => okSetFile(x.path));
+  uploadSets(groupByFolder(items, ''));
+};
+$('zipFile').onchange = async () => {
+  const f = $('zipFile').files[0];
+  $('zipFile').value = '';
+  if (!f) return;
+  if (f.size > 200 * 1024 * 1024) return alert('ZIP juda katta (200 MB gacha)');
+  showBusy('ZIP ochilmoqda...');
+  let items;
+  try { items = await readZip(f); } catch { hideBusy(); return alert("Bu ZIP faylni ochib bo'lmadi"); }
+  hideBusy();
+  uploadSets(groupByFolder(items, f.name.replace(/\.zip$/i, '')));
 };
 
 $('clearMineBtn').onclick = async () => {
@@ -2716,7 +2853,7 @@ function closeSetsBox() {
 }
 $('setsClose').onclick = closeSetsBox;
 $('setsBox').onclick = (e) => { if (e.target === $('setsBox')) closeSetsBox(); };
-$('setsUpload').onclick = () => { closeSetsBox(); $('setFile').click(); };
+$('setsUpload').onclick = () => { closeSetsBox(); openUploadBox(); };
 function renderSetsBox() {
   const all = orderedSets(library.filter(setMine));
   const list = $('setsList');
