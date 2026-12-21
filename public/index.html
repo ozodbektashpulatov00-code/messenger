@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<meta name="theme-color" content="#201c29">
+<meta name="theme-color" content="#17212b">
 <meta name="robots" content="noindex">
 <link rel="manifest" href="/manifest.json">
 <link rel="icon" href="/icon-192.png">
@@ -16,7 +16,7 @@
     const t = localStorage.getItem('theme') || 'auto';
     const on = t === 'light' || (t === 'auto' && light.matches);
     document.documentElement.dataset.theme = on ? 'light' : 'dark';
-    document.querySelector('meta[name=theme-color]').content = on ? '#ffffff' : '#201c29';
+    document.querySelector('meta[name=theme-color]').content = on ? '#ffffff' : '#17212b';
   };
   applyTheme();
   light.addEventListener('change', applyTheme);
@@ -341,6 +341,182 @@ input:not([type=range]):focus{border-color:var(--accent)}
   .field .icon-btn{width:34px!important}
 }
 @media (prefers-reduced-motion:reduce){.rec-dot{animation:none}}
+</style>
+<style id="tgStyle">
+/* ===== Telegram'dan ilhomlangan ko'rinish: tugmalar joyi va shakllari (o'z ranglarimiz, o'z belgilarimiz) ===== */
+:root{color-scheme:dark;--bg:#0f1822;--panel:#17212b;--panel2:#232f3c;--line:#0c131b;--accent:#5aa7e8;--accent-ink:#fff;--mine:#2d5478;--mine-ink:#f4f8fb;--text:#eef2f6;--muted:#7d8fa1;--red:#e5555c;--green:#45b35f;--glow1:#16283b;--glow2:#132b26;--bubble:#1d2a37;--time-mine:rgba(220,235,250,.62);--tick:#8ccaff;--hover:#1f2b38;--sel:#2b5278}
+:root[data-theme=light]{color-scheme:light;--bg:#dce6dc;--panel:#ffffff;--panel2:#f1f3f5;--line:#e6e9ed;--accent:#2f89de;--accent-ink:#fff;--mine:#e3f8d3;--mine-ink:#111a0c;--text:#14191f;--muted:#7a8590;--red:#e0464e;--green:#36a84d;--glow1:#d5e7c6;--glow2:#c6dbea;--bubble:#ffffff;--time-mine:#5c9b57;--tick:#46a94a;--hover:#f3f5f7;--sel:#3a8ee0}
+body{font-family:Roboto,"Segoe UI",system-ui,-apple-system,sans-serif}
+button{border-radius:10px}
+.ava{border-radius:50%!important}
+.ic{stroke-width:1.8}
+#attachBtn,#newGroupBtn,#sendBtn,#recSend{position:relative}
+#attachBtn>.ic,#newGroupBtn>.ic,#sendBtn>.ic,#recSend>.ic{visibility:hidden}
+#attachBtn::after,#newGroupBtn::after,#sendBtn::after,#recSend::after{content:"";position:absolute;inset:0;margin:auto;width:24px;height:24px;background:currentColor;-webkit-mask:var(--m) center/contain no-repeat;mask:var(--m) center/contain no-repeat}
+#attachBtn{--m:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 11.6 12.1 19.5a5 5 0 0 1-7.1-7.1l8.3-8.3a3.4 3.4 0 0 1 4.8 4.8l-8.2 8.2a1.7 1.7 0 0 1-2.4-2.4l7.6-7.6'/%3E%3C/svg%3E")}
+#newGroupBtn{--m:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 20h4L19.5 8.5a2.8 2.8 0 0 0-4-4L4 16v4ZM13.5 6.5l4 4'/%3E%3C/svg%3E")}
+#sendBtn,#recSend{--m:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3.4 20.6 21.3 12 3.4 3.4l-.1 6.7L15.6 12 3.3 13.9z'/%3E%3C/svg%3E")}
+
+/* --- Chatlar ro'yxati --- */
+#sidebar{position:relative;width:360px;border-right:1px solid var(--line)}
+#sidebar header{padding:calc(8px + env(safe-area-inset-top)) 6px 6px 14px;min-height:56px;gap:0}
+#meAva .ava{width:34px;height:34px;font-size:14px}
+#meName{font-size:20px;font-weight:600;letter-spacing:0}
+#sidebar header .icon-btn{width:44px;height:44px;border-radius:50%;color:var(--muted)}
+.search{padding:2px 12px 8px}
+.search input{border:0;border-radius:22px;background:var(--panel2);padding:10px 16px;font-size:15px}
+.search input:focus{border:0;box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 55%,transparent)}
+#lists{padding:0 0 calc(92px + env(safe-area-inset-bottom))}
+.item{position:relative;border-radius:0;padding:9px 14px;gap:12px;min-height:72px}
+.item::after{content:"";position:absolute;left:80px;right:0;bottom:0;height:1px;background:var(--line);opacity:.8}
+.item:last-child::after{display:none}
+.item:hover{background:var(--hover)}
+.item.active{background:var(--sel);color:#fff}
+.item.active .last,.item.active .when,.item.active .last.typing{color:rgba(255,255,255,.82)}
+.item.active .badge{background:#fff;color:var(--sel)}
+.item .ava{width:54px;height:54px;font-size:21px}
+.item .ava.on::after{width:14px;height:14px;right:0;bottom:0;border-width:2.5px}
+.item.active .ava.on::after{border-color:var(--sel)}
+.item .body{display:flex;flex-direction:column;gap:4px}
+.item .name{font-size:16px;font-weight:600}
+.item .when{font-size:13px}
+.item .last{font-size:15px}
+.badge{min-width:22px;height:22px;line-height:22px;padding:0 7px;border-radius:11px;font-size:12.5px;font-weight:600;background:var(--accent);color:#fff}
+#sidebar .section{padding:14px 16px 4px;color:var(--accent);font-size:14px;font-weight:600}
+/* Yangi guruh: pastki o'ng burchakdagi dumaloq tugma */
+#newGroupBtn{position:absolute;right:16px;bottom:calc(18px + env(safe-area-inset-bottom));width:56px;height:56px;border-radius:50%!important;background:var(--accent)!important;color:#fff!important;box-shadow:0 3px 10px rgba(0,0,0,.28);z-index:4;transition:transform .15s}
+#newGroupBtn:active{transform:scale(.92)}
+
+/* --- Chat sarlavhasi --- */
+#topbar{min-height:56px;padding:calc(6px + env(safe-area-inset-top)) 4px 6px 8px;gap:2px;border-bottom:0;box-shadow:0 1px 0 var(--line),0 2px 6px rgba(0,0,0,.06);position:relative;z-index:3}
+#topbar .left{gap:11px;padding:2px 6px;border-radius:10px}
+#topbar .ava{width:42px;height:42px;font-size:17px}
+#chatTitle{font-size:17px;font-weight:600}
+#chatStatus{font-size:13.5px}
+#chatStatus.on{color:var(--accent)}
+#topbar .icon-btn,#backBtn{width:44px;height:44px;border-radius:50%}
+#backBtn{margin-left:0;color:var(--text)}
+#pinBar{padding:4px 4px 4px 12px;box-shadow:0 1px 0 var(--line);border-bottom:0;position:relative;z-index:2}
+#pinOpen{border-left-width:2px}
+
+/* --- Xabarlar --- */
+#messages{padding:10px max(10px,calc((100% - 780px)/2)) 8px;gap:2px}
+.msg{position:relative;background:var(--bubble);color:var(--text);padding:6px 10px 6px 11px;border-radius:16px;line-height:1.36;font-size:15.5px;box-shadow:0 1px 1px rgba(0,0,0,.09);max-width:min(78%,500px)}
+.msg.mine{background:var(--mine);color:var(--mine-ink);border-radius:16px}
+.msg.bare{background:none;box-shadow:none;padding:2px}
+.msg.media{padding:3px}
+.msg.media img.photo,.msg.media video.vid{border-radius:13px}
+/* Muallif almashganda kichik oraliq; ketma-ket xabarlar burchagi kichrayadi */
+.msg.mine+.msg:not(.mine),.msg:not(.mine)+.msg.mine{margin-top:7px}
+.msg.mine+.msg.mine:not(.bare){border-top-right-radius:6px}
+.msg.mine:not(.bare):has(+.msg.mine){border-bottom-right-radius:6px}
+.msg:not(.mine)+.msg:not(.mine):not(.bare){border-top-left-radius:6px}
+.msg:not(.mine):not(.bare):has(+.msg:not(.mine)){border-bottom-left-radius:6px}
+/* Guruhning oxirgi xabarida "dumcha" */
+.msg.mine:not(.bare):not(:has(+.msg.mine)){border-bottom-right-radius:0}
+.msg:not(.mine):not(.bare):not(:has(+.msg:not(.mine))){border-bottom-left-radius:0}
+.msg.mine:not(.bare):not(:has(+.msg.mine))::after,.msg:not(.mine):not(.bare):not(:has(+.msg:not(.mine)))::after{content:"";position:absolute;bottom:0;width:9px;height:17px;background:inherit;box-shadow:none}
+.msg.mine:not(.bare)::after{right:-8px;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 17'%3E%3Cpath d='M0 0C0 9 3 14 9 17H0z'/%3E%3C/svg%3E") center/100% 100% no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 17'%3E%3Cpath d='M0 0C0 9 3 14 9 17H0z'/%3E%3C/svg%3E") center/100% 100% no-repeat}
+.msg:not(.mine):not(.bare)::after{left:-8px;-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 17'%3E%3Cpath d='M9 0C9 9 6 14 0 17h9z'/%3E%3C/svg%3E") center/100% 100% no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 17'%3E%3Cpath d='M9 0C9 9 6 14 0 17h9z'/%3E%3C/svg%3E") center/100% 100% no-repeat}
+.msg.mine{margin-right:8px}
+.msg:not(.mine){margin-left:8px}
+.msg.bare{margin-left:0;margin-right:0}
+/* Vaqt va belgilar matnning oxirgi qatoriga, o'ng pastga */
+.msg>div:not([class]){display:inline}
+.msg:has(>div:not([class])){padding-bottom:7px}
+/* Reaksiyalar yangi qatorda, vaqt ularning o'ng tomonida */
+.msg>div:not([class]):has(+.reacts)::after{content:"\A";white-space:pre}
+.msg:has(>div:not([class]))>.reacts{display:inline-flex;vertical-align:middle}
+.msg .time{font-size:12px;line-height:14px;margin-top:2px}
+.msg:has(>div:not([class]))>.time{float:right;position:relative;top:8px;margin:0 -2px 0 12px}
+.msg.mine .time{color:var(--time-mine)}
+.msg:not(.mine) .time{color:var(--muted)}
+.msg.bare .time{color:#fff;background:rgba(0,0,0,.32)}
+.tick{color:var(--tick);letter-spacing:-3px;margin-left:5px;margin-right:2px;font-size:12.5px}
+.tick.read{color:var(--tick);font-weight:600}
+.msg .sender{font-size:14px;font-weight:600}
+.quote{border-left-width:2px;border-radius:6px;background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.msg.mine .quote{background:color-mix(in srgb,var(--time-mine) 16%,transparent);border-left-color:var(--time-mine)}
+.msg.mine .quote .q-from{color:var(--time-mine)}
+.reacts button{border-radius:14px}
+#empty{background:color-mix(in srgb,#000 22%,transparent);color:#fff;border-radius:14px;padding:6px 14px;font-size:14px}
+
+/* --- Yozish paneli: [emoji] [matn] [stiker] [📎] [video] [mikrofon/yuborish] --- */
+#composer{background:var(--panel);border-top:0;box-shadow:0 -1px 0 var(--line);padding:2px 2px calc(2px + env(safe-area-inset-bottom));gap:0;align-items:flex-end}
+#composer .field{display:contents}
+#emojiBtn{order:1}
+#input{order:2}
+#stickerBtn{order:3}
+#attachBtn{order:4}
+#vnBtn{order:5}
+#micBtn,#sendBtn{order:6}
+#recBar{order:7}
+#composer .icon-btn,#composer .field .icon-btn{width:42px!important;height:48px!important;border-radius:50%;color:var(--muted);background:none}
+#composer .icon-btn:hover{color:var(--text);background:none}
+#composer .field textarea{flex:1;min-width:0;padding:13px 6px 13px 4px;line-height:22px;font-size:16px;background:none}
+#composer #sendBtn{width:48px!important;margin:0;background:none;color:var(--accent);border-radius:50%}
+#composer #sendBtn:hover{color:var(--accent)}
+#recBar{height:48px;padding-left:10px}
+#recCancel{color:var(--red)!important}
+#recSend{width:48px;height:48px;border-radius:50%;background:var(--accent);color:#fff}
+#composer.recording #recSend::after{width:22px;height:22px}
+#ctxBar{border-top:0;box-shadow:0 -1px 0 var(--line);padding:6px 10px}
+#ctxBar .ctx-info{border-left-width:2px}
+#ctxActions button{border-radius:50%;background:none;color:var(--muted)}
+#stkSuggest{border-top:0;box-shadow:0 -1px 0 var(--line)}
+/* Emoji va stiker paneli klaviatura o'rnida: yozish qatorining ostida */
+#emojiPanel,#stickerPanel{order:10}
+.panel{border-top:0;box-shadow:0 -1px 0 var(--line)}
+.set-tabs button{border-radius:10px}
+.set-tabs button.active{outline:0;background:color-mix(in srgb,var(--accent) 18%,transparent)}
+.stk.picked{border-radius:10px}
+
+/* --- Xabar menyusi --- */
+#msgMenu{border:0;border-radius:14px;padding:4px 0;min-width:220px;box-shadow:0 6px 28px rgba(0,0,0,.28);overflow:hidden}
+#msgMenu button{border-radius:0;padding:12px 18px;font-size:15px;font-weight:400}
+#msgMenu button:hover{background:var(--hover)}
+#msgMenu .react-bar{padding:4px 6px 6px;margin:0 0 4px;border-bottom:1px solid var(--line)}
+#msgMenu .react-bar button{padding:6px 2px;border-radius:50%}
+
+/* --- Pastdan chiqadigan oynalar --- */
+.sheet{background:rgba(0,0,0,.45)}
+.sheet>.card{position:relative;border-radius:16px 16px 0 0;padding:24px 14px calc(14px + env(safe-area-inset-bottom));gap:10px}
+.sheet>.card::before{content:"";position:absolute;top:9px;left:50%;width:36px;height:4px;margin-left:-18px;border-radius:2px;background:var(--line)}
+:root[data-theme=light] .sheet>.card::before{background:#d6dbe0}
+.set-head h3,.sheet h3{font-size:19px;font-weight:600}
+.set-head .icon-btn{border-radius:50%}
+#askBox .card>button,#uploadBox .card>button,#makeBox .card>button,#setupBox .card>button,#setsUpload{background:none;color:var(--text);text-align:left;font-weight:400;padding:13px 12px;border-radius:10px;font-size:15.5px}
+#askBox .card>button:hover,#uploadBox .card>button:hover,#makeBox .card>button:hover,#setupBox .card>button:hover,#setsUpload:hover{background:var(--hover)}
+#askCancel,#upCancel,#makeCancel{text-align:center!important;color:var(--accent)!important;font-weight:600!important}
+#logoutBtn{color:var(--red)!important}
+#setsUpload{color:var(--accent)}
+#setupBox .lbl,#setupBox label{color:var(--accent);font-size:14px;font-weight:600;margin-top:4px}
+.seg{border-radius:12px}
+.seg button{border-radius:9px}
+.swatches button{border-radius:12px}
+.set-actions button{border-radius:10px}
+/* Profil: katta dumaloq rasm, ostida amal tugmalari */
+#profAva .ava{width:min(128px,40vw);height:min(128px,40vw);font-size:52px}
+#profTitle{font-size:20px}
+#profSub{font-size:14px;margin-top:-4px}
+#profActions{display:flex;flex-wrap:wrap;gap:8px}
+#profActions button{flex:1 1 0;min-width:92px;background:var(--panel2);color:var(--accent);font-weight:600;font-size:14px;padding:12px 6px;border-radius:12px}
+#profMembers .item{padding-left:6px;padding-right:6px}
+#profMembers .item::after{left:72px}
+
+/* --- Kirish oynasi --- */
+#login img{border-radius:50%}
+#login button{border-radius:10px;padding:13px}
+
+@media (min-width:701px){.sheet>.card{border-radius:16px}.sheet>.card::before{display:none}.sheet>.card{padding-top:16px}}
+@media (max-width:700px){
+  #sidebar{width:100%;border-right:0}
+  #messages{padding:8px 6px 6px}
+  .msg{max-width:82%}
+  #composer{padding-left:0;padding-right:0}
+  #composer .icon-btn,#composer .field .icon-btn{width:40px!important}
+  #composer #sendBtn{width:48px!important;margin-left:0}
+}
 </style>
 </head>
 <body>
