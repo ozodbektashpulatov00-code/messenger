@@ -22,7 +22,7 @@ Bu bepul tunnel manzili har safar o'zgaradi. Doimiy manzil uchun xosting (Render
 
 ## Funksiyalar
 - Ism va shaxsiy PIN bilan kirish, onlayn/oflayn holati (pastda "Shaxsiy PIN" bo'limi)
-- Xabarni mahkamlash: xabarni bosib turing → "📌 Mahkamlash". Xabar chat tepasida turadi, bossa o'sha xabarga o'tadi, ✕ olib tashlaydi. Chatdagi istalgan a'zo mahkamlaydi; bir chatda bitta. Mahkamlangan xabar 24 soatdan keyin ham o'chmaydi
+- Xabarni mahkamlash: xabarni bosib turing → "📌 Mahkamlash". Xabar chat tepasida turadi, bossa o'sha xabarga o'tadi, ✕ olib tashlaydi. Shaxsiy chatda ikkalasi, guruhda ruxsati bor a'zolar mahkamlaydi; bir chatda bitta. Mahkamlangan xabar 24 soatdan keyin ham o'chmaydi
 - Shaxsiy chat va guruh
 - Matn (ko'p qatorli: Shift+Enter), javob (reply), tahrirlash, o'qildi belgisi (✓ / ✓✓)
 - Emoji; stikerlar: rasm, animatsiyali `.tgs`, video `.webm`; tayyor to'plamlar; o'z guruhlarim; stikerni bosganda to'plam ochiladi
@@ -42,7 +42,13 @@ Bu bepul tunnel manzili har safar o'zgaradi. Doimiy manzil uchun xosting (Render
 - Chat foni: chat ochiq turganda tanlangan fon (rang yoki rasm) chatdagi hammaga ko'rinadi va serverda (`data.json`) saqlanadi; chat ochilmaganda tanlangan fon faqat shu brauzerda, umumiy fon qo'yilmagan chatlar uchun
 - Almashinadigan fon: chat ochiq turganda Sozlamalar (yoki chat tepasidagi 🖼) → "＋ Rasmlar qo'shish" → galereyadan bir nechta rasm. Rasmlar navbat bilan har 10 daqiqada almashadi va chatdagi hammaga ko'rinadi (qaysi rasm turishini telefon soatdan hisoblaydi, shuning uchun hammada bir xil). 🔁 tugmasi shu fonni yoqadi, rasmdagi ✕ olib tashlaydi. Bitta chatda 60 tagacha rasm; telefon har birini 1280px gacha kichraytiradi (~150–300 KB). Rasm `/lib/_wp/<chat>/<id>` manzilida beriladi, telefon uni bir marta yuklab o'zida saqlaydi; bazada har bir rasm alohida yozuv (`w:<chat>:<id>`)
 - Profil rasmi: chap tepadagi ismingizni bosing (yoki Sozlamalar → Profil rasmi); 320px kvadrat, `data.json`da saqlanadi. Rasm `/lib/_ava/<ism>?v=` manzilida beriladi, ro'yxatga faqat manzil yoziladi
-- Guruh rasmi: guruh sarlavhasini bosing → "📷 Guruh rasmi" (`set_chat_avatar`, `/lib/_gava/<id>?v=`). Server qayta ishga tushib rasmni unutsa, a'zolarning telefonidagi nusxadan qaytariladi
+- Guruh boshqaruvi (`groups.js`, sarlavhani bosing): nom, rasm, tavsif (255 belgi), a'zolar va rollar.
+  - Rollar: egasi (`c.owner`, bitta), adminlar (`c.admins`), oddiy a'zo. Egasi: admin tayinlash, egalikni topshirish, guruhni o'chirish. Admin: nom/rasm/tavsif, a'zo qo'shish va chiqarish, ruxsatlar, istalgan xabarni hamma uchun o'chirish. Tekshiruv serverda.
+  - Ruxsatlar (`c.perms`), oddiy a'zolar uchun: xabar yozish, a'zo qo'shish, mahkamlash (yoqilgan), nom/rasm/tavsifni o'zgartirish (o'chirilgan). "Eski xabarlarni ko'radi" o'chiq bo'lsa, yangi a'zo faqat qo'shilganidan keyingi xabarlarni ko'radi (`c.cleared[ism]`).
+  - Egasi yozilmagan eski guruhda egasi — ro'yxatdagi birinchi a'zo (guruhni yaratgan odam). Egasi chiqsa: birinchi admin, admin bo'lmasa eng oldin qo'shilgan a'zo egasi bo'ladi. Oxirgi a'zo chiqsa, guruh o'chadi.
+  - O'zgarishlar chatda xizmat yozuvi bo'lib chiqadi (`kind: 'sys'`, faqat server yaratadi, o'qilmagan sanalmaydi).
+  - O'chirish: xabarlar, media va fon rasmlari hamma bazalardan o'chadi (`store.dropChat`); id `goneChats` yozuvida qoladi, shuning uchun telefondagi nusxadan qayta tiklanmaydi. Yarmida to'xtasa, keyingi ishga tushishda davom etadi.
+- Guruh rasmi `/lib/_gava/<id>?v=` manzilida beriladi. Bazasiz rejimda server rasmni unutsa, a'zolarning telefonidagi nusxadan qaytariladi
 - Chat sarlavhasini bosganda profil oynasi: katta rasm, holati, qo'ng'iroq tugmalari; guruhda a'zolar ro'yxati
 
 ## Shaxsiy PIN

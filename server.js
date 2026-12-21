@@ -6,6 +6,7 @@ const express = require('express');
 const { Server } = require('socket.io');
 const { pgStore, fileStore, isPlaceholder, hasPlaceholder, sigOf } = require('./store');
 const webpush = require('web-push');
+const createGroups = require('./groups');
 
 const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
@@ -156,6 +157,7 @@ const devices = new Map();  // name -> Map(socketId -> ekranda turibdimi); bir i
 const chats = new Map();    // chatId -> { id, type, name, members:Set, messages:[] }
 const inCall = new Map();   // name -> { peer, sid }; sid — qo'ng'iroqdagi qurilma (javob berilguncha null)
 
+const goneChats = new Map(); // o'chirilgan guruh id -> { at, clean }; clean — bazadagi xabar va fayllari ham o'chirib bo'lingan
 const gone = new Map();     // hamma uchun o'chirilgan xabar id -> vaqt (tiklanib qolmasin)
 // Bildirishnoma (Web Push): VAPID kalitlari bazada saqlanadi, Render'ga yangi sozlama qo'yish shart emas.
 // subs: ism -> [{ endpoint, keys, tok, at }]. Bildirishnomada xabar matni ham, kimdanligi ham yo'q.
@@ -248,6 +250,7 @@ function snapshot() {
   for (const e of stickerData.values()) r.set('sd:' + e.h, { obj: e, grp: 'sd:' + e.h });
   r.set('tags', { obj: sharedTags });
   r.set('gone', { obj: [...gone] });
+  r.set('goneChats', { obj: [...goneChats].map(([id, g]) => [id, g.at, g.clean]) });
   r.set('push', { obj: pushState });
   return r;
 }
@@ -282,6 +285,7 @@ async function load() {
     else if (k.startsWith('s:')) { const { name, ...st } = v; stickerState.set(name, st); }
     else if (k === 'tags' && v && typeof v === 'object') sharedTags = v;
     else if (k === 'gone' && Array.isArray(v)) for (const [id, at] of v) gone.set(id, at);
+    else if (k === 'goneChats' && Array.isArray(v)) for (const [id, at, clean] of v) goneChats.set(id, { at, clean: !!clean });
     else if (k === 'push' && v && typeof v === 'object') pushState = { pub: v.pub || null, priv: v.priv || null, subs: v.subs || {} };
   }
   for (const m of msgs.sort((a, b) => a.time - b.time)) chats.get(m.chatId)?.messages.push(m);
@@ -298,6 +302,8 @@ async function load() {
   // Eski "Umumiy" chat, uning xabarlari va fon rasmlari o'chiriladi (keyingi saqlashda bazadan ham)
   if (chats.delete(OLD_GENERAL_ID)) console.log('"Umumiy" chat o\'chirildi');
   for (const [k, w] of wpImages) if (w.chatId === OLD_GENERAL_ID) wpImages.delete(k);
+  for (const c of chats.values()) groups.normalize(c); // eski guruhlarda egasi yozilmagan: yaratgan odam egasi bo'ladi
+  for (const [id, g] of goneChats) if (!g.clean) purgeChat(id); // o'chirish yarmida server to'xtagan bo'lsa, oxiriga yetkaziladi
   refreshLibPaths();
   setupPush();
   scheduleSave();
@@ -386,7 +392,8 @@ const isMember = (c, name) => c.members.has(name);
 const avaUrl = (u) => (u?.avatar ? `/lib/_ava/${encodeURIComponent(u.name)}?v=${u.av || 1}` : null);
 const groupAvaUrl = (c) => (c.avatar ? `/lib/_gava/${encodeURIComponent(c.id)}?v=${c.av || 1}` : null);
 const summary = (c) => ({ id: c.id, type: c.type, name: c.name, members: [...c.members], bgv: c.bgv || 0,
-  avatar: groupAvaUrl(c), av: c.av || 0, pinned: c.pinned || null, wp: (c.wp || []).map((w) => w.id) });
+  avatar: groupAvaUrl(c), av: c.av || 0, pinned: c.pinned || null, wp: (c.wp || []).map((w) => w.id),
+  ...(c.type === 'group' ? groups.info(c) : {}) });
 // Ro'yxat uchun: oxirgi xabar va shu odam o'qimagan xabarlar soni
 // "Faqat o'zim uchun" o'chirilgan xabarlar shu odamga ko'rinmaydi
 const visibleTo = (m, name) => !(m.hiddenFor || []).includes(name);
@@ -400,7 +407,7 @@ const summaryFor = (c, name) => {
   if (sum.pinned && sum.pinned.time <= clearedAt(c, name)) sum.pinned = null; // tozalangan chatda eski mahkamlangan xabar ko'rinmaydi
   return {
     ...sum,
-    last: last ? { from: last.from, preview: previewOf(last), time: last.time } : null,
+    last: last ? { from: last.from, preview: previewOf(last), time: last.time, ...(last.kind === 'sys' ? { sys: true } : {}) } : null,
     unread: list.filter((m) => m.from !== name && !(m.readBy || []).includes(name)).length,
   };
 };
@@ -483,15 +490,17 @@ const MSG_ID_RE = /^[a-z0-9]{6,24}$/;
 const validName = (n) => typeof n === 'string' && n.trim() === n && n.length >= 2 && n.length <= 24;
 function ensureChat(info, me) {
   if (!info || typeof info.id !== 'string') return null;
+  if (goneChats.has(info.id)) return null; // guruh o'chirilgan: telefondagi nusxadan qaytmasin
   const old = chats.get(info.id);
   if (old) return isMember(old, me) ? old : null;
-  const members = Array.isArray(info.members) ? [...new Set(info.members)].slice(0, 50) : [];
+  const members = Array.isArray(info.members) ? [...new Set(info.members)].slice(0, groups.MAX_MEMBERS) : [];
   if (!members.includes(me) || !members.every(validName)) return null;
   const direct = info.type === 'direct' && members.length === 2 && directId(...members) === info.id;
   const name = String(info.name || '').trim().slice(0, 40);
   if (!direct && !(info.type === 'group' && /^g:[a-z0-9]{6,24}$/.test(info.id) && name)) return null;
   for (const n of members) if (!users.has(n)) users.set(n, { name: n, lastSeen: null, avatar: null });
   const chat = { id: info.id, type: direct ? 'direct' : 'group', name: direct ? members.find((n) => n !== me) : name, members: new Set(members), messages: [] };
+  if (!direct) { chat.restored = Date.now(); groups.normalize(chat); }
   chats.set(chat.id, chat);
   scheduleSave();
   emitTo(members, 'chat_added', summary(chat));
@@ -511,8 +520,32 @@ const broadcastUsers = () => io.emit('users', publicUsers());
 function setPinned(c, pinned, by = null) {
   if (pinned) c.pinned = pinned; else delete c.pinned;
   scheduleSave();
-  emitTo(recipientsOf(c), 'message_pinned', { chatId: c.id, pinned: c.pinned || null, by });
+  // Keyin qo'shilgan (yoki chatni tozalagan) a'zoga eski xabar matni ko'rinmaydi
+  emitTo(recipientsOf(c).filter((n) => !c.pinned || c.pinned.time > clearedAt(c, n)), 'message_pinned', { chatId: c.id, pinned: c.pinned || null, by });
 }
+// ---- Guruhlar (qoidalari groups.js da) ----
+const okAvatar = (v) => typeof v === 'string' && v.length <= MAX_AVATAR_CHARS && /^data:image\/(webp|jpeg|png);base64,/.test(v);
+function addMessage(c, m) {
+  const msg = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), chatId: c.id, time: Date.now(), ...m };
+  c.messages.push(msg);
+  if (c.messages.length > MAX_MESSAGES) c.messages.shift();
+  scheduleSave();
+  emitTo(recipientsOf(c), 'message', { chatId: c.id, msg });
+}
+// O'chirilgan guruhning xabarlari, rasm-videolari va fon rasmlari xotiradan ham, hamma bazalardan ham o'chiriladi
+async function purgeChat(id) {
+  for (const [k, w] of wpImages) if (w.chatId === id) wpImages.delete(k);
+  for (const k of [...hydrated.keys()]) if (k === 'chat:' + id || k === 'c:' + id || k.startsWith(`w:${id}:`)) hydrated.delete(k);
+  clearTimeout(refreshTimers.get(id));
+  refreshTimers.delete(id);
+  try {
+    await runSave(); // shu paytda yozilayotgan narsalar tugasin
+    await store.dropChat(id);
+    const g = goneChats.get(id);
+    if (g) { g.clean = true; scheduleSave(); }
+  } catch (err) { console.error("Guruh fayllarini bazadan o'chirib bo'lmadi (keyingi ishga tushishda qayta uriniladi):", err.message); }
+}
+const groups = createGroups({ chats, users, goneChats, emitTo, scheduleSave, summaryFor, avatarUrl: groupAvaUrl, okAvatar, addMessage, purge: (c) => purgeChat(c.id) });
 const RING_MS = 45000;   // javob berilmasa, qo'ng'iroq shuncha vaqtdan keyin tugaydi
 const RESUME_MS = 15000; // internet uzilib qolsa, qo'ng'iroq darhol uzilmaydi: shuncha kutiladi
 // Qo'ng'iroq tugaganda chatga yoziladi: "📞 Qo'ng'iroq, 2:31" yoki "O'tkazib yuborilgan qo'ng'iroq"
@@ -562,6 +595,7 @@ function previewOf(m) {
     case 'video': return '🎬 Video';
     case 'pack': return '🧩 Stiker guruhi';
     case 'call': return callText(m);
+    case 'sys': return m.text;
     default: return '';
   }
 }
@@ -812,18 +846,7 @@ io.on('connection', (socket) => {
     ack({ ok: true, chat: summary(chats.get(id)) });
   });
 
-  socket.on('create_group', ({ name, members } = {}, ack) => {
-    if (!me) return ack({ ok: false });
-    const title = String(name || '').trim().slice(0, 40);
-    if (!title) return ack({ ok: false, error: 'Guruh nomi kerak' });
-    const set = new Set([me, ...(Array.isArray(members) ? members : []).filter((m) => users.has(m))]);
-    const id = 'g:' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-    const chat = { id, type: 'group', name: title, members: set, messages: [] };
-    chats.set(id, chat);
-    scheduleSave();
-    emitTo([...set], 'chat_added', summary(chat));
-    ack({ ok: true, chat: summary(chat) });
-  });
+  groups.attach(socket, () => me); // guruh yaratish, tahrirlash, a'zolar, adminlar, o'chirish
 
   socket.on('history', async (chatId, ack) => {
     const c = chats.get(chatId);
@@ -837,6 +860,7 @@ io.on('connection', (socket) => {
     if (!me || !m) return ack({ ok: false, retry: true });
     const c = chats.get(m.chatId) || ensureChat({ ...m.chat, id: m.chatId }, me);
     if (!c || !isMember(c, me)) return ack({ ok: false, error: 'Suhbat topilmadi' });
+    if (!groups.can(c, me, 'send')) return ack({ ok: false, error: groups.ERR.send });
     // Aloqa uzilib qayta yuborilgan xabar ikki marta chiqmasin
     const cid = typeof m.cid === 'string' && MSG_ID_RE.test(m.cid) ? m.cid : null;
     if (cid && c.messages.some((x) => x.cid === cid && x.from === me)) return ack({ ok: true });
@@ -887,9 +911,10 @@ io.on('connection', (socket) => {
       for (const m of c.messages) if (mine.has(m.id) && visibleTo(m, me)) { m.hiddenFor = [...(m.hiddenFor || []), me]; changed = true; }
       if (changed) { scheduleSave(); refreshChat(c); }
     }
-    const want = {}, wantBg = [], wantAva = [];
+    const want = {}, wantBg = [], wantAva = [], left = [];
     for (const info of (Array.isArray(list) ? list : []).slice(0, 200)) {
       const c = ensureChat(info, me);
+      if (!c && info && (goneChats.has(info.id) || chats.has(info.id))) left.push(info.id); // guruh o'chirilgan yoki men unda endi yo'qman
       if (!c) continue;
       const have = new Set(c.messages.map((m) => m.id));
       const ids = (Array.isArray(info.ids) ? info.ids : []).slice(0, MAX_MESSAGES)
@@ -898,13 +923,13 @@ io.on('connection', (socket) => {
       if (!c.bgv && info.bgv) wantBg.push(c.id);
       if (c.type === 'group' && (Number(info.av) || 0) > (c.av || 0)) wantAva.push(c.id);
     }
-    ack({ ok: true, want, wantBg, wantAva });
+    ack({ ok: true, want, wantBg, wantAva, left });
   });
   socket.on('restore_message', ({ chatId, msg } = {}, ack = () => {}) => {
     const c = chats.get(chatId);
     const now = Date.now();
     if (!me || !c || !isMember(c, me) || !msg || !MSG_ID_RE.test(msg.id) || gone.has(msg.id) || !validName(msg.from)
-      || !c.members.has(msg.from)
+      || !c.members.has(msg.from) || !groups.can(c, me, 'send')
       || !(msg.time > now - MESSAGE_TTL_MS && msg.time < now + 60000)
       || c.messages.some((x) => x.id === msg.id || (msg.cid && x.cid === msg.cid && x.from === msg.from))) return ack({ ok: false });
     const content = buildContent(msg, true);
@@ -1173,17 +1198,18 @@ io.on('connection', (socket) => {
     ack({ ok: true });
   });
 
-  // Xabarni chat tepasida mahkamlash (msgId: null — olib tashlash). Chatdagi istalgan a'zo qila oladi.
+  // Xabarni chat tepasida mahkamlash (msgId: null — olib tashlash). Guruhda — ruxsati bor a'zolar.
   socket.on('pin_message', ({ chatId, msgId } = {}, ack = () => {}) => {
     const c = chats.get(chatId);
     if (!me || !c || !isMember(c, me)) return ack({ ok: false });
+    if (!groups.can(c, me, 'pin')) return ack({ ok: false, error: groups.ERR.admin });
     if (msgId === null) {
       if (!c.pinned) return ack({ ok: true });
       setPinned(c, null, me);
       return ack({ ok: true });
     }
     const msg = c.messages.find((x) => x.id === msgId);
-    if (!msg || !visibleTo(msg, me) || msg.time <= clearedAt(c, me)) return ack({ ok: false, error: 'Xabar topilmadi' });
+    if (!msg || msg.kind === 'sys' || !visibleTo(msg, me) || msg.time <= clearedAt(c, me)) return ack({ ok: false, error: 'Xabar topilmadi' });
     setPinned(c, { id: msg.id, from: msg.from, kind: msg.kind, preview: previewOf(msg) || '…', time: msg.time, by: me, at: Date.now() }, me);
     ack({ ok: true });
   });
@@ -1254,7 +1280,9 @@ io.on('connection', (socket) => {
     const msg = c.messages.find((x) => x.id === msgId);
     if (!msg) return ack({ ok: false, error: 'Xabar topilmadi' });
     if (forAll) {
-      if (msg.from !== me) return ack({ ok: false, error: "Faqat o'z xabaringizni hamma uchun o'chirish mumkin" });
+      // Guruhda admin istalgan xabarni o'chiradi; xizmat yozuvini faqat admin
+      const mod = c.type === 'group' && groups.isAdmin(c, me);
+      if (!mod && (msg.from !== me || msg.kind === 'sys')) return ack({ ok: false, error: "Faqat o'z xabaringizni hamma uchun o'chirish mumkin" });
       c.messages = c.messages.filter((x) => x !== msg);
       gone.set(msg.id, Date.now());
       if (c.pinned?.id === msg.id) setPinned(c, null);
@@ -1275,7 +1303,7 @@ io.on('connection', (socket) => {
     const c = chats.get(chatId);
     if (!me || !c || !isMember(c, me)) return ack({ ok: false });
     const msg = c.messages.find((x) => x.id === msgId);
-    if (!msg || !REACTIONS.includes(emoji)) return ack({ ok: false });
+    if (!msg || msg.kind === 'sys' || !REACTIONS.includes(emoji)) return ack({ ok: false });
     const had = (msg.reactions?.[emoji] || []).includes(me);
     const next = {};
     for (const [e, names] of Object.entries(msg.reactions || {})) {
@@ -1389,21 +1417,6 @@ io.on('connection', (socket) => {
     u.av = Date.now();
     scheduleSave();
     broadcastUsers();
-    ack({ ok: true });
-  });
-
-  // Guruh rasmi: guruh a'zolaridan istalgani qo'yadi yoki olib tashlaydi.
-  // restore — server qayta ishga tushib rasm yo'qolganda telefondagi nusxadan qaytarish (yangisini bosib ketmaydi)
-  socket.on('set_chat_avatar', ({ chatId, image, av, restore } = {}, ack = () => {}) => {
-    const c = chats.get(chatId);
-    if (!me || !c || c.type !== 'group' || !isMember(c, me)) return ack({ ok: false });
-    if (image !== null && !(typeof image === 'string' && image.length <= MAX_AVATAR_CHARS
-      && /^data:image\/(webp|jpeg|png);base64,/.test(image))) return ack({ ok: false, error: "Rasm juda katta yoki noto'g'ri" });
-    if (restore && (c.av || 0) >= (Number(av) || 0)) return ack({ ok: true });
-    c.avatar = image;
-    c.av = restore ? Math.min(Number(av) || Date.now(), Date.now()) : Date.now();
-    scheduleSave();
-    emitTo(recipientsOf(c), 'chat_avatar', { chatId: c.id, avatar: groupAvaUrl(c), av: c.av, by: me, quiet: !!restore });
     ack({ ok: true });
   });
 
