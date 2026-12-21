@@ -16,6 +16,11 @@ services:
         sync: false
       - key: DATABASE_URL     # Neon PostgreSQL ulanish satri: xabarlar server uxlaganda ham saqlanadi
         sync: false
+      # Baza to'lsa yangi fayllar shu bazalarga yoziladi (bo'sh qoldirsa bo'ladi; ko'proq kerak bo'lsa DATABASE_URL_4 ... qo'shing)
+      - key: DATABASE_URL_2
+        sync: false
+      - key: DATABASE_URL_3
+        sync: false
       - key: ADMINS           # PIN kodni bekor qila oladiganlar (vergul bilan ismlar)
         sync: false
       - key: VIDEO_URL        # "Videolar (18+)" bo'limi havolasi; bo'sh bo'lsa tugma chiqmaydi
