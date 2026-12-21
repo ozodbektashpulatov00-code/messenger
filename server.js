@@ -143,12 +143,47 @@ function renameSetInPrefs(oldId, newId) {
     for (const sid of socketsOf(name)) io.to(sid).emit('stk_changed'); // telefonlari yangi tartibni oladi
   }
 }
-function saveUserSets() {
+// quiet: hali davomi bor (bo'lib-bo'lib qo'shilyapti), telefonlar ro'yxatni har bo'lakda qayta so'ramasin
+function saveUserSets(quiet = false) {
   fs.mkdirSync(LIB_DIR, { recursive: true });
   fs.writeFileSync(USER_SETS_FILE, JSON.stringify(userSets));
   scheduleSave();
   refreshLibPaths();
-  io.emit('library_changed');
+  if (!quiet) io.emit('library_changed');
+}
+
+// To'plamdan olib tashlangan, lekin chatda yuborilgani (yoki fonda turgani) bor stikerlar: manzil -> vaqt.
+// Fayli o'chirilmaydi, shunda eski xabarlar buzilmaydi; hech qayerda qolmagach pruneKeptFiles o'chiradi.
+let keptFiles = {};
+const setDir = (set) => set.id.slice(4); // 'lib:u...' -> 'u...'
+const fileNo = (p) => Number(path.basename(p).slice(0, 3)) || 0;
+const setNameKey = (name) => String(name || '').trim().replace(/\s+/g, ' ').toLowerCase();
+function stickersInUse() {
+  const used = new Set();
+  for (const c of chats.values()) {
+    if (c.bg?.sticker) used.add(c.bg.sticker);
+    for (const m of c.messages) {
+      if (m.kind === 'sticker' && typeof m.image === 'string' && m.image.startsWith('/lib/')) used.add(m.image);
+      if (m.kind === 'pack' && m.pack?.lib) for (const p of m.pack.stickers) used.add(p);
+    }
+  }
+  return used;
+}
+function deleteStickerFile(p) {
+  const [, , dir, file] = p.split('/');
+  fs.rmSync(path.join(LIB_DIR, dir, file), { force: true });
+  store.delBlobs(`f:${dir}/${file}`).catch(() => {});
+}
+function pruneKeptFiles() {
+  const list = Object.keys(keptFiles);
+  if (!list.length) return;
+  const used = stickersInUse();
+  for (const p of list) {
+    if (used.has(p)) continue;
+    delete keptFiles[p];
+    if (!libPaths.has(p)) deleteStickerFile(p);
+    scheduleSave();
+  }
 }
 
 const users = new Map();    // name -> { name, lastSeen, avatar }
@@ -173,6 +208,7 @@ const MAX_PACK_CHARS = 9000000;
 // Stiker turlari: rasm, animatsiyali (.tgs) va video (.webm)
 const STICKER_RE = /^data:(image\/(png|webp|gif|jpeg)|application\/x-tgsticker|video\/webm);base64,/;
 const MAX_SET_STICKERS = 120; // bitta to'plamda (Telegram'dagi kabi)
+const SET_FULL = `Bitta to'plamga ${MAX_SET_STICKERS} tagacha stiker sig'adi`;
 
 // Stiker to'plamlari: stikerni bosganda butun to'plam ko'rinishi uchun (24 soat saqlanadi)
 const PACKS_FILE = DATA_FILE.replace(/\.json$/, '') + '-packs.json';
@@ -247,6 +283,7 @@ function snapshot() {
   for (const [name, st] of stickerState) r.set('s:' + name, { obj: { ...st, name } });
   for (const e of stickerData.values()) r.set('sd:' + e.h, { obj: e, grp: 'sd:' + e.h });
   r.set('tags', { obj: sharedTags });
+  r.set('kept', { obj: keptFiles });
   r.set('gone', { obj: [...gone] });
   r.set('push', { obj: pushState });
   return r;
@@ -281,6 +318,7 @@ async function load() {
     else if (k.startsWith('sd:')) stickerData.set(v.h, v);
     else if (k.startsWith('s:')) { const { name, ...st } = v; stickerState.set(name, st); }
     else if (k === 'tags' && v && typeof v === 'object') sharedTags = v;
+    else if (k === 'kept' && v && typeof v === 'object') keptFiles = v;
     else if (k === 'gone' && Array.isArray(v)) for (const [id, at] of v) gone.set(id, at);
     else if (k === 'push' && v && typeof v === 'object') pushState = { pub: v.pub || null, priv: v.priv || null, subs: v.subs || {} };
   }
@@ -378,6 +416,7 @@ function pruneOldMessages() {
   }
   if (packsChanged) savePackStore();
   pruneStickerData();
+  pruneKeptFiles();
 }
 setInterval(pruneOldMessages, 10 * 60 * 1000).unref();
 
@@ -581,7 +620,7 @@ function buildContent(m, restoring = false) {
     }
     case 'sticker': {
       if (typeof m.image === 'string') {
-        const fromLibrary = libPaths.has(m.image);
+        const fromLibrary = libPaths.has(m.image) || Object.hasOwn(keptFiles, m.image);
         if (!fromLibrary && (!STICKER_RE.test(m.image) || m.image.length > MAX_IMAGE_CHARS)) return null;
         const content = { image: m.image };
         if (m.packRef && m.packRef.id) {
@@ -1021,7 +1060,7 @@ io.on('connection', (socket) => {
       dropUpload();
       return ack({ ok: false, error: 'Yaroqli stiker fayli topilmadi' });
     }
-    const set = { id: `lib:${upload.dir}`, name: upload.name, owner: me, stickers: [...upload.files].sort(), bytes: upload.bytes };
+    const set = { id: `lib:${upload.dir}`, name: upload.name, owner: me, stickers: [...upload.files].sort(), bytes: upload.bytes, next: upload.next };
     const old = upload.replace && userSets.find((s) => s.id === upload.replace && s.owner === me);
     upload = null;
     if (old) { // eski to'plam o'rnida (ro'yxatdagi joyi saqlanadi), fayllari o'chiriladi
@@ -1032,23 +1071,77 @@ io.on('connection', (socket) => {
     saveUserSets();
     ack({ ok: true, id: set.id, replaced: old ? old.id : null });
   });
+  // ---- To'plamni tahrirlash: faqat egasi (nomi, stiker qo'shish, stiker o'chirish) ----
+  const mySet = (id) => (me ? userSets.find((s) => s.id === id && s.owner === me) : null);
+  socket.on('set_rename', (data, ack = () => {}) => {
+    const set = mySet(data?.id);
+    if (!set) return ack({ ok: false, error: "To'plam topilmadi yoki sizniki emas" });
+    const name = String(data.name || '').trim().slice(0, 40);
+    if (!name) return ack({ ok: false, error: "To'plam nomini yozing" });
+    if (allSets().some((s) => s !== set && setNameKey(s.name) === setNameKey(name))) return ack({ ok: false, error: "Bunday nomli to'plam bor. Boshqa nom yozing" });
+    set.name = name;
+    saveUserSets();
+    ack({ ok: true, name });
+  });
+  // Bor to'plamga fayl qo'shadi (bitta xabarda 10 tagacha). more: true — davomi bor, ro'yxat oxirida yangilanadi
+  socket.on('set_add', async (data, ack = () => {}) => {
+    const set = mySet(data?.id);
+    const list = Array.isArray(data?.files) ? data.files.slice(0, 10) : [];
+    const results = list.map(() => false);
+    if (!set) return ack({ ok: false, results, error: "To'plam topilmadi yoki sizniki emas" });
+    const dir = setDir(set);
+    // O'chirilgan stikerning raqami qayta berilmaydi: telefonlar faylni saqlab qoladi va eski xabarlar unga qaraydi.
+    // Raqami saqlanmagan eski to'plamlarda 120 tagacha bo'lgani uchun 121 dan davom etadi.
+    if (!set.next) set.next = Math.max(MAX_SET_STICKERS, ...set.stickers.map(fileNo));
+    const rows = [];
+    let bytes = 0, error = null;
+    list.forEach((f, i) => {
+      const { ext, bytes: buf } = f || {};
+      if (!Buffer.isBuffer(buf) || !Object.hasOwn(SIGNATURES, ext) || !SIGNATURES[ext](buf) || buf.length > MAX_UPLOAD_BYTES) return;
+      if (set.stickers.length + rows.length >= MAX_SET_STICKERS) { error = SET_FULL; return; }
+      if (set.next >= 999 || userBytes() + bytes + buf.length > MAX_USER_BYTES) { error = 'Joy tugadi'; return; }
+      bytes += buf.length;
+      rows.push({ i, file: `${String(++set.next).padStart(3, '0')}.${ext}`, bytes: buf });
+    });
+    set.bytes = (set.bytes || 0) + bytes; // joy oldindan band qilinadi
+    try {
+      await fs.promises.mkdir(path.join(LIB_DIR, dir), { recursive: true });
+      await Promise.all(rows.map((r) => fs.promises.writeFile(path.join(LIB_DIR, dir, r.file), r.bytes)));
+      await store.putBlobs(rows.map((r) => [`f:${dir}/${r.file}`, ['b64'], r.bytes.toString('base64')]));
+    } catch (err) {
+      console.error("To'plamga stiker qo'shilmadi:", err.message);
+      set.bytes -= bytes;
+      for (const r of rows) deleteStickerFile(`/lib/${dir}/${r.file}`);
+      return ack({ ok: false, results, error: "Saqlab bo'lmadi, qayta urinib ko'ring" });
+    }
+    const alive = userSets.includes(set); // yozilayotganda to'plam o'chirilgan bo'lishi mumkin
+    for (const r of rows) {
+      const p = `/lib/${dir}/${r.file}`;
+      if (alive && set.stickers.length < MAX_SET_STICKERS) { set.stickers.push(p); results[r.i] = true; }
+      else { set.bytes -= r.bytes.length; deleteStickerFile(p); if (alive) error = SET_FULL; }
+    }
+    if (alive) { set.stickers.sort(); saveUserSets(data.more === true); }
+    ack({ ok: alive, results, error });
+  });
   // Egasi to'plamdan ayrim stikerlarni o'chiradi; hech narsa qolmasa, to'plam ham o'chadi
   socket.on('set_remove', (data, ack = () => {}) => {
     const { id, stickers } = data || {};
-    const set = userSets.find((s) => s.id === id && s.owner === me);
-    if (!me || !set || !Array.isArray(stickers)) return ack({ ok: false });
+    const set = mySet(id);
+    if (!set || !Array.isArray(stickers)) return ack({ ok: false });
     const gone = set.stickers.filter((p) => stickers.includes(p)); // faqat shu to'plam fayllari
+    const average = Math.round((set.bytes || 0) / set.stickers.length);
+    const used = stickersInUse();
+    if (!set.next) set.next = Math.max(MAX_SET_STICKERS, ...set.stickers.map(fileNo));
     for (const p of gone) {
-      const file = path.join(LIB_DIR, set.id.slice(4), path.basename(p));
-      try { set.bytes -= fs.statSync(file).size; } catch { /* fayl allaqachon yo'q */ }
-      fs.rmSync(file, { force: true });
-      store.delBlobs(`f:${set.id.slice(4)}/${path.basename(p)}`).catch(() => {});
+      let size = average; // server qayta ishga tushgan bo'lsa, fayl diskda emas, faqat bazada turadi
+      try { size = fs.statSync(path.join(LIB_DIR, setDir(set), path.basename(p))).size; } catch { /* diskda yo'q */ }
+      set.bytes = Math.max(0, (set.bytes || 0) - size);
+      delete sharedTags[p];
+      if (used.has(p)) keptFiles[p] = Date.now(); // chatda yuborilgan: xabarda ko'rinib tursin
+      else deleteStickerFile(p);
     }
     set.stickers = set.stickers.filter((p) => !gone.includes(p));
-    if (set.stickers.length === 0) {
-      fs.rmSync(path.join(LIB_DIR, set.id.slice(4)), { recursive: true, force: true });
-      userSets = userSets.filter((s) => s !== set);
-    }
+    if (set.stickers.length === 0) userSets = userSets.filter((s) => s !== set);
     saveUserSets();
     ack({ ok: true });
   });
