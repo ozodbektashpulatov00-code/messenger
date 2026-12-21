@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const http = require('http');
 const express = require('express');
 const { Server } = require('socket.io');
-const { pgStore, fileStore, isPlaceholder, hasPlaceholder } = require('./store');
+const { pgStore, fileStore, isPlaceholder, hasPlaceholder, sigOf } = require('./store');
 
 const PORT = process.env.PORT || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
@@ -74,10 +74,17 @@ app.get('/lib/_gava/:id', async (req, res) => {
   sendDataUrl(res, c?.avatar);
 });
 // Almashinadigan fon rasmi: har biri o'z manzilida, telefon bir marta yuklab o'zida saqlaydi (id o'zgarmaydi)
+// Rasm katta bo'lgani uchun xotiraga olinmaydi: har so'rovda bazadan o'qiladi (telefon uni bir marta yuklab saqlaydi)
 app.get('/lib/_wp/:chatId/:id', async (req, res) => {
   const w = wpImages.get(`${req.params.chatId}/${req.params.id}`);
-  if (isPlaceholder(w?.image)) await hydrate(`w:${w.chatId}:${w.id}`);
-  sendDataUrl(res, w?.image);
+  if (!w) return res.sendStatus(404);
+  if (!isPlaceholder(w.image)) return sendDataUrl(res, w.image);
+  try {
+    sendDataUrl(res, await store.getBlob(`w:${w.chatId}:${w.id}`, ['image']));
+  } catch (err) {
+    console.error("Fon rasmini bazadan olib bo'lmadi:", err.message);
+    res.sendStatus(503);
+  }
 });
 app.use('/lib', express.static(LIB_DIR, { maxAge: '30d', setHeaders: (res) => res.setHeader('Cache-Control', 'private, max-age=2592000') }));
 // Foydalanuvchi yuklagan stiker fayli diskda yo'q bo'lsa (server qayta ishga tushgan), bazadan olinadi
@@ -366,9 +373,9 @@ const recipientsOf = (c) => [...c.members];
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👏', '🙏'];
 const MAX_AVATAR_CHARS = 200000;
 const CHAT_BGS = ['std', 'tong', 'oqshom', 'bog', 'img', 'album'];
-const MAX_BG_CHARS = 3000000;
+const MAX_BG_CHARS = 6000000;  // fon rasmi asl sifatida (~4,3 MB fayl)
 const MAX_WP = 60;              // bitta chatda almashinadigan fon rasmlari soni
-const MAX_WP_CHARS = 1000000;   // bitta rasm (~730 KB); telefon 1280px gacha kichraytirib, ~150-300 KB yuboradi
+const MAX_WP_CHARS = 6000000;   // bitta rasm asl sifatida (~4,3 MB fayl); bazada bo'lsa server xotirasida saqlanmaydi
 const socketsOf = (name) => [...(devices.get(name)?.keys() || [])];
 const emitTo = (names, event, payload) => {
   for (const n of names) {
@@ -684,6 +691,17 @@ io.on('connection', (socket) => {
     scheduleSave();
     kickDevices(me, socket.id, 'pin_changed');
     ack({ ok: true, token });
+  });
+  // Faqat admin: baza qancha to'lgani (bepul Neon — 1 GB; boshqa limit bo'lsa DB_LIMIT_MB)
+  socket.on('db_usage', async (_ = null, ack = () => {}) => {
+    if (!me || !ADMINS.includes(me)) return ack({ ok: false, error: "Ruxsat yo'q" });
+    try {
+      const u = await store.usage();
+      ack({ ok: true, kind: store.kind, total: u.total, wp: u.wp, limit: (Number(process.env.DB_LIMIT_MB) || 1024) * 1024 * 1024 });
+    } catch (err) {
+      console.error("Baza hajmini o'qib bo'lmadi:", err.message);
+      ack({ ok: false, error: "Bazaga ulanib bo'lmadi" });
+    }
   });
   // Admin (ADMINS) PIN ni unutgan odamning PIN ini bekor qiladi: u keyingi kirishda yangisini o'ylaydi
   socket.on('reset_pin', ({ name } = {}, ack = () => {}) => {
@@ -1130,7 +1148,7 @@ io.on('connection', (socket) => {
   // Almashinadigan fon: chat a'zolaridan istalgani rasm qo'shadi yoki olib tashlaydi.
   // Qaysi rasm ko'rinishini telefon soatdan hisoblaydi (har 10 daqiqada keyingisi), shuning uchun hamma bir xil rasmni ko'radi.
   const sendWp = (c) => emitTo(recipientsOf(c), 'chat_wp', { chatId: c.id, wp: c.wp.map((w) => w.id), by: me });
-  socket.on('wp_add', ({ chatId, image } = {}, ack = () => {}) => {
+  socket.on('wp_add', async ({ chatId, image } = {}, ack = () => {}) => {
     const c = chats.get(chatId);
     if (!me || !c || !isMember(c, me)) return ack({ ok: false });
     if (!(typeof image === 'string' && image.length <= MAX_WP_CHARS && /^data:image\/(webp|jpeg|png);base64,/.test(image))) {
@@ -1139,7 +1157,17 @@ io.on('connection', (socket) => {
     c.wp = c.wp || [];
     if (c.wp.length >= MAX_WP) return ack({ ok: false, error: `Ko'pi bilan ${MAX_WP} ta rasm qo'yish mumkin` });
     const id = crypto.randomBytes(6).toString('hex');
-    wpImages.set(`${c.id}/${id}`, { chatId: c.id, id, image });
+    let kept = image;
+    if (store.kind === 'postgres') { // rasm darhol bazaga yoziladi, xotirada faqat belgisi qoladi
+      try { await store.putBlob(`w:${c.id}:${id}`, ['image'], image); } catch (err) {
+        console.error("Fon rasmini saqlab bo'lmadi:", err.message);
+        return ack({ ok: false, error: "Rasmni saqlab bo'lmadi, qayta urinib ko'ring" });
+      }
+      kept = sigOf(image);
+    }
+    if (!chats.has(c.id) || (c.wp || []).length >= MAX_WP) { store.delBlobs(`w:${c.id}:${id}`).catch(() => {}); return ack({ ok: false }); }
+    c.wp = c.wp || [];
+    wpImages.set(`${c.id}/${id}`, { chatId: c.id, id, image: kept });
     c.wp.push({ id, by: me, at: Date.now() });
     scheduleSave();
     sendWp(c);
@@ -1150,6 +1178,7 @@ io.on('connection', (socket) => {
     if (!me || !c || !isMember(c, me) || !(c.wp || []).some((w) => w.id === id)) return ack({ ok: false });
     c.wp = c.wp.filter((w) => w.id !== id);
     wpImages.delete(`${c.id}/${id}`);
+    store.delBlobs(`w:${c.id}:${id}`).catch(() => {}); // hali saqlanmagan bo'lsa ham bazada qolib ketmasin
     scheduleSave();
     sendWp(c);
     ack({ ok: true });

@@ -146,7 +146,14 @@ function pgStore(url) {
   }
   async function delBlobs(rec) { await pool.query('DELETE FROM blobs WHERE rec = $1', [rec]); }
 
-  return { kind: 'postgres', init, load, save, hydrate, getBlob, putBlob, delBlobs, end: () => pool.end() };
+  // Baza qancha joy egallagani (baytda): jami va fon rasmlari
+  async function usage() {
+    const { rows } = await pool.query(`SELECT pg_database_size(current_database())::bigint AS total,
+      (SELECT COALESCE(SUM(pg_column_size(value)), 0) FROM blobs WHERE rec LIKE 'w:%')::bigint AS wp`);
+    return { total: Number(rows[0].total), wp: Number(rows[0].wp) };
+  }
+
+  return { kind: 'postgres', init, load, save, hydrate, getBlob, putBlob, delBlobs, usage, end: () => pool.end() };
 }
 
 // ---------- Fayl (DATABASE_URL yo'q bo'lsa) ----------
@@ -175,8 +182,11 @@ function fileStore(file) {
     async getBlob() { return null; },
     async putBlob() {},
     async delBlobs() {},
+    async usage() {
+      try { return { total: fs.statSync(file).size, wp: null }; } catch { return { total: 0, wp: null }; }
+    },
     async end() {},
   };
 }
 
-module.exports = { pgStore, fileStore, isPlaceholder, hasPlaceholder };
+module.exports = { pgStore, fileStore, isPlaceholder, hasPlaceholder, sigOf };

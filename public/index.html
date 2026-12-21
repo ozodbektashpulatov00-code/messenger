@@ -287,6 +287,9 @@ input:not([type=range]):focus{border-color:var(--accent)}
 @media (prefers-reduced-motion:reduce){#intro svg,#intro .p{animation:none!important}#intro .h,#intro .l{stroke-dasharray:none!important;stroke-dashoffset:0!important;animation:introFill .9s ease-out .2s forwards!important}#intro .l{animation-delay:.9s!important}#intro .l.z{animation-delay:1.4s!important}}
 
 /* Qo'shimchalar: profil rasmi, reaksiyalar, uzatish, qidiruv, yozmoqda */
+.dbbar{height:10px;border-radius:5px;background:color-mix(in srgb,var(--text) 15%,transparent);overflow:hidden;margin:6px 0 2px}
+.dbbar i{display:block;height:100%;width:0;background:#3a9;border-radius:5px;transition:width .3s}
+.dbbar i.warn{background:#e9a23b}.dbbar i.full{background:#e0534a}
 .ava.img{background-size:cover!important;background-position:center!important;color:transparent}
 .fwd{font-size:12px;font-style:italic;color:var(--accent);margin-bottom:3px;white-space:normal}
 .msg.bare .fwd{background:var(--panel2);border-radius:8px;padding:2px 8px;width:fit-content}
@@ -594,6 +597,11 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
       <div id="wpGrid"></div>
       <button id="wpAdd" class="gray">＋ Rasmlar qo'shish</button>
       <input type="file" id="wpFile" accept="image/*" multiple hidden>
+    </div>
+    <div id="dbBox" hidden>
+      <span class="lbl">🗄 Baza (faqat admin ko'radi)</span>
+      <div class="dbbar"><i id="dbFill"></i></div>
+      <p class="hint" id="dbText"></p>
     </div>
     <button id="pinChangeBtn" class="gray">🔑 PIN kodni o'zgartirish</button>
     <button id="logoutBtn" class="gray">Chiqish</button>
@@ -2953,8 +2961,8 @@ async function makeStickerFrom(source) {
 }
 
 // ---------- Galereyadan rasm va video ----------
-// Rasm: 1280px gacha kichraytiriladi (webp yoki jpeg)
-async function resizeImage(file, maxSide) {
+// Rasm: maxSide gacha kichraytiriladi (webp yoki jpeg). Telefon chiza oladigan maydondan (16 Mpx) oshmaydi
+async function resizeImage(file, maxSide, quality = 0.85) {
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((resolve, reject) => {
@@ -2963,19 +2971,34 @@ async function resizeImage(file, maxSide) {
       i.onerror = () => reject(new Error('decode'));
       i.src = url;
     });
-    const k = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+    const k = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight),
+      Math.sqrt(16e6 / (img.naturalWidth * img.naturalHeight)));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(img.naturalWidth * k));
     canvas.height = Math.max(1, Math.round(img.naturalHeight * k));
     canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
     for (const type of ['image/webp', 'image/jpeg']) {
-      const data = canvas.toDataURL(type, 0.85);
+      const data = canvas.toDataURL(type, quality);
       if (data.startsWith(`data:${type};`)) return data;
     }
     throw new Error('encode');
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+// Fon rasmi sifati o'zgarmasligi uchun: JPEG, PNG yoki WebP fayl limitga sig'sa, o'zi o'zgarishsiz yuboriladi.
+// Boshqa turdagi (masalan, HEIC) yoki juda katta bo'lsa — iloji boricha asl o'lchamda, yuqori sifat bilan qayta yoziladi.
+async function bgImageData(file, maxChars) {
+  if (file.size * 1.37 + 64 <= maxChars) {
+    const data = await readAsDataURL(file);
+    if (data.length <= maxChars && /^data:image\/(jpeg|png|webp);base64,/.test(data)) return data;
+  }
+  for (const [side, q] of [[8192, 0.95], [8192, 0.9], [4096, 0.9], [3200, 0.9], [2560, 0.88], [1920, 0.85]]) {
+    const data = await resizeImage(file, side, q);
+    if (data.length <= maxChars) return data;
+  }
+  throw new Error('too large');
 }
 
 // Videoni qayta yozadi (canvas + MediaRecorder). square=true: markazdan kvadrat (dumaloq xabar uchun).
@@ -3778,8 +3801,8 @@ let chatBg = { id: 'std', dim: 30, blob: null };
 let bgUrl = null;
 // Chat foni: serverda saqlanadi va chatdagi hammaga ko'rinadi. chatId -> { bgv, bg: {id, dim, image} | null }
 const sharedBg = {};
-const MAX_BG_CHARS = 2900000; // server limiti 3000000 belgi
-const MAX_WP_CHARS = 990000;  // server limiti 1000000 belgi
+const MAX_BG_CHARS = 5900000; // server limiti 6000000 belgi (~4,3 MB fayl)
+const MAX_WP_CHARS = 5900000; // server limiti 6000000 belgi (~4,3 MB fayl)
 const sharedOf = (chatId) => (chatId && sharedBg[chatId]?.bg) || null;
 // Hozir ekrandagi fon: avval chat foni, bo'lmasa shaxsiy fon
 // Almashinadigan fon: rasmlar tartib bilan, har 10 daqiqada keyingisi. Raqam soatdan olinadi —
@@ -3963,11 +3986,7 @@ $('bgFile').onchange = async () => {
   if (!f) return;
   try {
     showBusy('Fon tayyorlanmoqda...');
-    let image = null;
-    for (const side of [1600, 1280, 960]) {
-      image = await resizeImage(f, side);
-      if (image.length <= MAX_BG_CHARS) break;
-    }
+    const image = await bgImageData(f, MAX_BG_CHARS);
     hideBusy();
     await saveBg({ id: 'img', image });
   } catch { hideBusy(); alert("Bu rasmni ochib bo'lmadi. Boshqasini tanlang."); }
@@ -3982,11 +4001,7 @@ $('wpFile').onchange = async () => {
   for (const [i, f] of files.entries()) {
     showBusy(`Rasmlar yuklanmoqda: ${i + 1} / ${files.length}`);
     try {
-      let image = null;
-      for (const side of [1280, 960, 720]) {
-        image = await resizeImage(f, side);
-        if (image.length <= MAX_WP_CHARS) break;
-      }
+      const image = await bgImageData(f, MAX_WP_CHARS);
       const res = await emitAsync('wp_add', { chatId, image });
       if (res?.ok) added++;
       else { error = res?.error || "Rasmni yuklab bo'lmadi"; if (/Ko'pi bilan/.test(error)) break; }
@@ -3996,7 +4011,24 @@ $('wpFile').onchange = async () => {
   if (added && chatId === currentChat && sharedOf(chatId)?.id !== 'album') await saveBg({ id: 'album' });
   if (error) alert(added ? `${added} ta rasm qo'shildi. ${error}.` : error);
 };
-const openSetup = () => { renderSetup(); renderMyAva(); $('setupBox').style.display = 'flex'; };
+// Faqat admin: baza qancha to'lgani
+const fmtSize = (b) => (b >= 1024 ** 3 ? `${+(b / 1024 ** 3).toFixed(2)} GB` : `${Math.max(0.1, b / 1024 ** 2).toFixed(1)} MB`);
+async function renderDbUsage() {
+  $('dbBox').hidden = !isAdmin;
+  if (!isAdmin) return;
+  $('dbText').textContent = 'Hisoblanmoqda...';
+  const r = await emitAsync('db_usage', null).catch(() => null);
+  if (!r?.ok) { $('dbText').textContent = r?.error || "Ma'lumot olib bo'lmadi"; return; }
+  const pct = Math.min(100, (r.total / r.limit) * 100);
+  const fill = $('dbFill');
+  fill.style.width = `${Math.max(1, pct)}%`;
+  fill.className = pct >= 90 ? 'full' : pct >= 70 ? 'warn' : '';
+  let text = `Baza: ${fmtSize(r.total)} / ${fmtSize(r.limit)} (${Math.round(pct)}%)`;
+  if (r.wp != null) text += ` · fon rasmlari: ${fmtSize(r.wp)}`;
+  if (r.kind !== 'postgres') text += ' · baza ulanmagan, faylda saqlanmoqda';
+  $('dbText').textContent = text;
+}
+const openSetup = () => { renderSetup(); renderMyAva(); renderDbUsage(); $('setupBox').style.display = 'flex'; };
 $('setupBtn').onclick = $('bgBtn').onclick = openSetup;
 $('setupClose').onclick = () => { $('setupBox').style.display = 'none'; };
 $('setupBox').onclick = (e) => { if (e.target === $('setupBox')) $('setupBox').style.display = 'none'; };
