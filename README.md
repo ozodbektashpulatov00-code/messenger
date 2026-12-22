@@ -42,7 +42,7 @@ Bu bepul tunnel manzili har safar o'zgaradi. Doimiy manzil uchun xosting (Render
 - Xabarni o'chirish: hamma uchun (faqat o'z xabari) yoki faqat o'zim uchun
 - Chatni tozalash: chatlar ro'yxatida chatni bosib turing (kompyuterda o'ng tugma) yoki chat sarlavhasini bosing → "🧹 Chatni tozalash". Shaxsiy chatda "Faqat o'zim uchun" (suhbatdoshda qoladi) yoki "Menda ham, unda ham" (xabarlar serverdan o'chadi, telefonlardan ham qaytmaydi). Guruhda faqat o'zim uchun. "Faqat o'zim uchun" — serverda chatga `cleared[ism] = vaqt` yoziladi, shu vaqtgacha bo'lgan xabarlar o'sha odamga ko'rinmaydi; chatdagi hamma tozalagan xabarlar serverdan ham o'chadi (`clear_chat`, `chat_cleared`)
 - Chatga kirmasdan o'qildi: ro'yxatda chatni bosib turing → "✓ O'qildi deb belgilash" (yuborganga ✓✓ ko'rinadi)
-- Bildirishnoma: Sozlamalar → "🔔 Bildirishnoma" → Yoqish. Xabar kelganda telefonda faqat "Kalkulyator — Hisoblashni bajaring" chiqadi: matn ham, kim yozgani ham ko'rinmaydi (push xizmatiga ham yuborilmaydi). Ilova ekranda ochiq turganda chiqmaydi; ketma-ket xabarlarda 15 soniyada bir marta jiringlaydi. Bosilsa kalkulyator ochiladi
+- Bildirishnoma: Sozlamalar → "🔔 Bildirishnoma" → Yoqish. Xabar kelganda telefonda faqat "Kalkulyator — Hisoblashni bajaring" chiqadi: matn ham, kim yozgani ham ko'rinmaydi (push xizmatiga ham yuborilmaydi). Ilova ekranda ochiq turganda chiqmaydi; ketma-ket xabarlarda 15 soniyada bir marta jiringlaydi. Bosilsa kalkulyator ochiladi. Boshqa qurilmada (masalan, kompyuterda) ochiq bo'lsa, 10 soniya kutiladi va o'qilmasa telefonga ham boradi. Yoqilmagan bo'lsa chatlar ro'yxati tepasida eslatma turadi. "🧪 Sinab ko'rish" (`push_test`) shu telefonning o'ziga sinov yuboradi: avval ilova ochiq holda, keyin 15 soniyadan so'ng yopiq holda; kelmasa sababi yoziladi
 - Reaksiyalar: 👍 ❤️ 😂 😮 😢 🔥 👏 🙏 (har kim bittadan, qayta bossa olib tashlanadi)
 - Qidiruv: chat va odam nomi bo'yicha, hamda barcha chatlardagi matnli xabarlar ichidan; natijani bossa o'sha xabarga o'tadi
 - Xabarni boshqa chatga uzatish (forward), "Uzatildi: <ism>" belgisi bilan
@@ -148,7 +148,7 @@ Server → klient: `chat_prefs` (`tops`, `mutes`), `chat_cleared` (`chatId`, `at
 - Suhbat paroli (APP_PASSWORD) umumiy: u faqat yangi ism ochish uchun kerak, keyin har kim o'z PIN kodi bilan kiradi. Bo'sh qoldirilsa, havolani bilgan har kim yangi ism ocha oladi.
 - Har bir xabar va fayl server orqali o'tadi; shifrlanmagan (HTTPS faqat tunnel orqali).
 - TURN kalitlari qo'yilmasa, mobil internetda qo'ng'iroq ulanmasligi mumkin.
-- Bildirishnoma: Android'da Chrome orqali ishlaydi (ilova yopiq bo'lsa ham). iPhone'da faqat iOS 16.4+ va sayt "Bosh ekranga qo'shish" orqali o'rnatilganda. Telefon quvvatni tejash rejimida bildirishnomani kechiktirishi mumkin.
+- Bildirishnoma: Android'da Chrome orqali ishlaydi (ilova yopiq bo'lsa ham); APK ichida ishlamaydi (Android WebView'da push yo'q). Xiaomi/Redmi'da Chrome uchun avtomatik ishga tushirish yoqilgan, batareya cheklovsiz bo'lishi kerak. iPhone'da faqat iOS 16.4+ va sayt "Bosh ekranga qo'shish" orqali o'rnatilganda. Telefon quvvatni tejash rejimida bildirishnomani kechiktirishi mumkin.
 - iPhone Safari'da qayta yozilgan videoda ovoz bo'lmasligi mumkin (sinovdan o'tmagan).
 
 ## Sozlamalar (muhit o'zgaruvchilari)
