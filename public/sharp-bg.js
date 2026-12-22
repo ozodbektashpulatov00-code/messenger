@@ -164,6 +164,23 @@ void main(){
     cur = null;
     canvas.remove();
   }
+  // Ba'zi telefonlarda grafik chip xato bermasdan bo'sh yoki qora chizadi, asl stiker esa yashiringan bo'ladi:
+  // fon umuman ko'rinmay qoladi. Shuning uchun natija asl kadr bilan solishtiriladi.
+  let probe = null;
+  function looksRight(media, w, h, outW, outH) {
+    const n = 24;
+    if (!probe) { const c = document.createElement('canvas'); c.width = c.height = n; probe = c.getContext('2d', { willReadFrequently: true }); probe.imageSmoothingQuality = 'medium'; }
+    const read = (img, ...box) => { probe.clearRect(0, 0, n, n); probe.drawImage(img, ...box, 0, 0, n, n); return probe.getImageData(0, 0, n, n).data; };
+    const s = Math.max(outW / w, outH / h), vw = outW / s, vh = outH / s;
+    const a = read(media, (w - vw) / 2, (h - vh) / 2, vw, vh), b = read(canvas, 0, 0, outW, outH);
+    let al = 0, dal = 0, co = 0, dco = 0;
+    for (let i = 0; i < a.length; i += 4) {
+      const p = a[i + 3] / 255, q = b[i + 3] / 255;
+      al += a[i + 3]; dal += Math.abs(a[i + 3] - b[i + 3]);
+      for (let k = 0; k < 3; k++) { co += a[i + k] * p; dco += Math.abs(a[i + k] * p - b[i + k] * q); }
+    }
+    return !((al > n * n * 8 && dal > al * .5) || (co > n * n * 18 && dco > co * .6));
+  }
   // Harakatlanuvchi rasm (webp, png, gif) canvasda qotib qolmasin
   async function isAnimated(src) {
     const b = new Uint8Array(await (await fetch(src)).arrayBuffer());
@@ -184,8 +201,8 @@ void main(){
     const layer = media.parentElement;
     if (!layer || !setup()) return;
     stop();
-    const me = cur = { media, ro: new ResizeObserver(() => { if (cur === me && canvas.isConnected) try { paint(); } catch { stop(); } }) };
-    let inFlight = 0, since = performance.now(), waits = [], cpus = [];
+    const me = cur = { media, ro: new ResizeObserver(() => { if (cur === me && canvas.isConnected) try { paint(); } catch { dead = true; stop(); } }) };
+    let frames = 0, inFlight = 0, since = performance.now(), waits = [], cpus = [];
 
     function paint() {
       const w = video ? media.videoWidth : media.naturalWidth, h = video ? media.videoHeight : media.naturalHeight;
@@ -195,6 +212,9 @@ void main(){
       const k = Math.min(1, Math.sqrt((video ? LEVELS[api.level].px : 4e6) / (cw * ch * dpr * dpr)));
       const big = w * h > (video ? 4e5 : 2e6);
       r.draw(media, w, h, Math.round(cw * dpr * k), Math.round(ch * dpr * k), big ? 1 : video ? LEVELS[api.level].up : 2);
+      // birinchi kadrda va yana ikki marta tekshiriladi
+      if ((frames < 1 || frames === 10 || frames === 60) && !looksRight(media, w, h, canvas.width, canvas.height)) throw new Error('blank');
+      frames++;
       if (!canvas.isConnected) {
         media.after(canvas);
         media.style.opacity = '.01'; // 0 bo'lsa brauzer video kadrlarini to'xtatib qo'yadi
@@ -238,7 +258,7 @@ void main(){
       media.requestVideoFrameCallback(onFrame);
     }
     if (video) media.requestVideoFrameCallback(onFrame);
-    else try { paint(); } catch { return stop(); }
+    else try { paint(); } catch { dead = true; return stop(); }
     me.ro.observe(layer);
   }
   return api;

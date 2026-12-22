@@ -3,24 +3,8 @@
 const CACHE = 'shell-v6';
 const SHELL = ['/', '/calc.js?v=5', '/manifest.json', '/icon-192.png', '/icon-512.png', '/vendor/lottie_light.min.js', '/socket.io/socket.io.js'];
 const WAIT_MS = 2500;
-// Almashinadigan fon rasmlari (4 MB gacha) har daqiqada kerak: bir marta yuklanib, telefonda saqlanadi.
-// Oddiy brauzer keshi kichik bo'lgani uchun (ilovada ~20 MB) alohida saqlanadi; o'chirilgan rasmni sahifa tozalaydi.
-const WP_CACHE = 'fon-v1';
 const loading = new Map(); // bir vaqtda ikki marta so'ralsa ham bitta yuklash
-async function wallpaper(req) {
-  const cache = await caches.open(WP_CACHE).catch(() => null);
-  const saved = await cache?.match(req.url);
-  if (saved) return saved;
-  if (!loading.has(req.url)) {
-    loading.set(req.url, (async () => {
-      const res = await fetch(req);
-      if (res.ok) await cache?.put(req.url, res.clone()).catch(() => {}); // joy yetmasa ham rasm ko'rinadi
-      return res;
-    })().finally(() => loading.delete(req.url)));
-  }
-  return (await loading.get(req.url)).clone();
-}
-// Stiker fayllari ham shu sababli telefonda alohida saqlanadi: to'plam bir marta yuklanadi, keyin internetsiz ochiladi.
+// Stiker fayllari telefonda alohida saqlanadi (oddiy brauzer keshi kichik, ilovada ~20 MB): to'plam bir marta yuklanadi, keyin internetsiz ochiladi.
 // Server uyg'onganda har stikerni bazadan qayta o'qimaydi (vaqt ham, bepul trafik ham tejaladi).
 const STK_CACHE = 'stiker-v1';
 const STK_RE = /^\/lib\/[a-z0-9]{2,40}\/\d{3}\.(tgs|webm|webp|png|jpg|gif)$/;
@@ -54,7 +38,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== WP_CACHE && k !== STK_CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== STK_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -62,7 +46,6 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  if (url.pathname.startsWith('/lib/_wp/')) return e.respondWith(wallpaper(e.request));
   if (STK_RE.test(url.pathname)) return e.respondWith(stickerFile(e.request));
   const page = e.request.mode === 'navigate';
   const key = page ? '/' : url.pathname + url.search;
