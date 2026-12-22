@@ -378,6 +378,23 @@ function pgStore(urlList, opts = {}) {
     const { rows } = await locOf(rec, pk).pool.query('SELECT value FROM blobs WHERE rec = $1 AND path = $2', [rec, pk]);
     return rows[0]?.value ?? null;
   }
+  // Bir nechta katta matnni bir yo'la o'qiydi (har baza uchun bitta so'rov): list = [[rec, path], ...] -> Map(rec -> value)
+  async function getBlobs(list) {
+    const byDb = new Map();
+    for (const [rec, path] of list) {
+      const pk = JSON.stringify(path);
+      const d = locOf(rec, pk);
+      if (!byDb.has(d)) byDb.set(d, []);
+      byDb.get(d).push([rec, pk]);
+    }
+    const out = new Map();
+    await Promise.all([...byDb].map(async ([d, items]) => {
+      const { rows } = await d.pool.query('SELECT rec, value FROM blobs b JOIN unnest($1::text[], $2::text[]) AS t(r, p) ON b.rec = t.r AND b.path = t.p',
+        [items.map((x) => x[0]), items.map((x) => x[1])]);
+      for (const r of rows) out.set(r.rec, r.value);
+    }));
+    return out;
+  }
   const putBlob = (rec, path, value) => putBlobs([[rec, path, value]]);
   // Ko'p katta matnni yozadi: rows = [[rec, path, value], ...]
   async function putBlobs(rows) {
@@ -422,7 +439,7 @@ function pgStore(urlList, opts = {}) {
     };
   }
 
-  return { kind: 'postgres', count: dbs.length, init, load, loadOlder, searchOlder, dropOlder, dropOldMedia, save, hydrate, getRec, getBlob, putBlob, putBlobs, delBlobs, dropChat, usage,
+  return { kind: 'postgres', count: dbs.length, init, load, loadOlder, searchOlder, dropOlder, dropOldMedia, save, hydrate, getRec, getBlob, getBlobs, putBlob, putBlobs, delBlobs, dropChat, usage,
     end: () => Promise.all(dbs.map((d) => d.pool.end())) };
 }
 
@@ -451,6 +468,7 @@ function fileStore(file) {
     async hydrate() {},
     async getRec() { return new Map(); },
     async getBlob() { return null; },
+    async getBlobs() { return new Map(); },
     async putBlob() {},
     async putBlobs() {},
     async delBlobs() {},
