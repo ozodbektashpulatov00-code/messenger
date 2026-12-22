@@ -5133,7 +5133,7 @@ function sharpenFx(el) {
   if (el.tagName !== 'VIDEO' && el.tagName !== 'IMG') return;
   sharpLoad ||= new Promise((resolve, reject) => {
     const sc = document.createElement('script');
-    sc.src = '/sharp-bg.js?v=1';
+    sc.src = '/sharp-bg.js?v=2';
     sc.onload = resolve;
     sc.onerror = () => { sharpLoad = null; sc.remove(); reject(new Error('sharp-bg')); };
     document.head.appendChild(sc);

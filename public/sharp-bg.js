@@ -141,7 +141,8 @@ void main(){
   }
 
   // ---------- Fon qatlamiga ulash ----------
-  const LEVELS = [1.6e6, 0.9e6]; // video uchun chiziladigan piksellar soni (batareyani tejash uchun cheklangan); telefon ulgurmasa keyingisiga tushadi
+  // Video uchun ish hajmi: chiziladigan piksellar va ichki kattalashtirish. Telefon ulgurmasa keyingisiga tushadi
+  const LEVELS = [{ px: 1.6e6, up: 2 }, { px: 0.9e6, up: 2 }, { px: 0.9e6, up: 1 }];
   const api = { attach, renderer, PARAMS, level: 0, lock: false }; // lock — sinov uchun: sifat pasaymaydi
   let canvas = null, r = null, dead = false, cur = null;
 
@@ -184,47 +185,52 @@ void main(){
     if (!layer || !setup()) return;
     stop();
     const me = cur = { media, ro: new ResizeObserver(() => { if (cur === me && canvas.isConnected) try { paint(); } catch { stop(); } }) };
-    let pending = null, frames = 0, slow = 0;
+    let inFlight = 0, since = performance.now(), waits = [], cpus = [];
 
     function paint() {
       const w = video ? media.videoWidth : media.naturalWidth, h = video ? media.videoHeight : media.naturalHeight;
       const cw = layer.clientWidth, ch = layer.clientHeight, dpr = window.devicePixelRatio || 1;
       if (!w || !h || !cw || !ch) return;
       if (Math.max(cw / w, ch / h) * dpr < 1.2) { canvas.remove(); media.style.opacity = ''; return; } // fayl ekranga yetadi
-      const k = Math.min(1, Math.sqrt((video ? LEVELS[api.level] : 4e6) / (cw * ch * dpr * dpr)));
+      const k = Math.min(1, Math.sqrt((video ? LEVELS[api.level].px : 4e6) / (cw * ch * dpr * dpr)));
       const big = w * h > (video ? 4e5 : 2e6);
-      r.draw(media, w, h, Math.round(cw * dpr * k), Math.round(ch * dpr * k), big ? 1 : 2);
+      r.draw(media, w, h, Math.round(cw * dpr * k), Math.round(ch * dpr * k), big ? 1 : video ? LEVELS[api.level].up : 2);
       if (!canvas.isConnected) {
         media.after(canvas);
         media.style.opacity = '.01'; // 0 bo'lsa brauzer video kadrlarini to'xtatib qo'yadi
       }
     }
-    // Grafik chip kadrni ulgurib chizyaptimi: ko'p kadr 45 ms dan oshsa, sifat pasayadi, oxirida oddiy video qoladi
+    // Telefon ulgurayaptimi: grafik chip javobi telefonda odatda 30-60 ms kechikadi, bu sekinlik emas.
+    // Shuning uchun oxirgi 40 kadrning o'rtachasi (mediana) haqiqatan katta bo'lsagina ish hajmi kamayadi.
+    const median = (a) => a.sort((x, y) => x - y)[a.length >> 1];
     function measure(start) {
-      const cpu = performance.now() - start, gl = r.gl;
-      pending = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      const cpu = performance.now() - start, gl = r.gl, sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
+      inFlight++;
       const check = () => {
         if (cur !== me || !r) return;
-        if (gl.getSyncParameter(pending, gl.SYNC_STATUS) !== gl.SIGNALED && performance.now() - start < 1000) return requestAnimationFrame(check);
-        gl.deleteSync(pending);
-        pending = null;
-        if (++frames <= 8) return; // shader tayyorlanayotgan birinchi kadrlar hisobga olinmaydi
         const ms = performance.now() - start;
-        if (cpu > 14 || ms > 45) slow += ms > 120 ? 3 : 1;
-        if (frames < 48 && slow <= 14) return;
-        if (slow > 14 && !api.lock) {
-          api.level++;
-          if (api.level >= LEVELS.length) return stop();
+        if (gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.SIGNALED && ms < 1000) return requestAnimationFrame(check);
+        gl.deleteSync(sync);
+        inFlight--;
+        if (start - since < 1500) return; // shader tayyorlanayotgan va sahifa yuklanayotgan payt hisobga olinmaydi
+        waits.push(ms); cpus.push(cpu);
+        if (waits.length < 40 && performance.now() - since < 5000) return;
+        const wait = median(waits), work = median(cpus), last = api.level === LEVELS.length - 1;
+        waits = []; cpus = []; since = performance.now() - 1500;
+        // eng yengil darajada faqat chindan ham ulgurmasa (sekundiga 6-7 kadrdan kam) oddiy videoga qaytadi
+        if ((wait > (last ? 300 : 130) || work > (last ? 60 : 25)) && !api.lock) {
+          api.level = last ? LEVELS.length : wait > 300 ? LEVELS.length - 1 : api.level + 1; // juda sekin telefon uzoq qiynalmasin
+          since = performance.now();
+          if (last) stop();
         }
-        frames = 8; slow = 0;
       };
       requestAnimationFrame(check);
     }
     function onFrame() {
       if (cur !== me || !r) return;
       if (!media.isConnected) return stop();
-      if (!pending) {
+      if (inFlight < 2) {
         const start = performance.now();
         try { paint(); } catch { dead = true; return stop(); }
         measure(start);
