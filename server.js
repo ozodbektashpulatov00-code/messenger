@@ -28,10 +28,14 @@ const store = DATABASE_URL ? pgStore([DATABASE_URL, ...EXTRA_DB_URLS]) : fileSto
 const VIDEO_URL = /^https:\/\/\S+$/.test(process.env.VIDEO_URL || '') ? process.env.VIDEO_URL : '';
 const VIDEO_USERS = (process.env.VIDEO_USERS || '').split(',').map((s) => s.trim()).filter(Boolean);
 const videoFor = (name) => (VIDEO_URL && (!VIDEO_USERS.length || VIDEO_USERS.includes(name)) ? VIDEO_URL : null);
-// Ilova fayllari o'zgarganini telefon bilishi uchun (eski nusxa saqlanib qolmasin)
+// Ilova fayllari o'zgarganini telefon bilishi uchun: sahifa o'z versiyasini biladi (app-ver),
+// server esa har ulanishda hozirgisini aytadi. Farq qilsa, ochiq turgan ilova o'zi yangilanadi.
+const PUBLIC_DIR = path.join(__dirname, 'public');
 const APP_VERSION = crypto.createHash('sha1')
-  .update(['index.html', 'calc.js', 'sw.js'].map((f) => fs.readFileSync(path.join(__dirname, 'public', f))).join('\n'))
+  .update(fs.readdirSync(PUBLIC_DIR).filter((f) => /\.(html|js|json)$/.test(f)).sort()
+    .map((f) => f + '\n' + fs.readFileSync(path.join(PUBLIC_DIR, f), 'utf8')).join('\n'))
   .digest('hex').slice(0, 12);
+const PAGE = fs.readFileSync(path.join(PUBLIC_DIR, 'index.html'), 'utf8').replace('content="__APP_VER__"', `content="${APP_VERSION}"`);
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
@@ -42,7 +46,14 @@ const io = new Server(server, {
 app.use(require('compression')()); // HTML/JS 3-4 barobar kichikroq yuklanadi
 // sw.js har doim yangisi tekshirilsin (ilova yangilansa, telefondagi nusxa ham yangilanadi)
 app.get('/sw.js', (req, res, next) => { res.setHeader('Cache-Control', 'no-cache'); next(); });
-app.use(express.static(path.join(__dirname, 'public')));
+const sendPage = (req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.send(PAGE);
+};
+app.get('/', sendPage);
+app.get('/index.html', sendPage);
+app.use(express.static(PUBLIC_DIR));
 
 // Stiker to'plamlari: tayyorlari (library.json) va foydalanuvchi yuklaganlari (user-sets.json)
 const LIB_DIR = process.env.LIB_DIR || path.join(__dirname, 'library');
@@ -1082,6 +1093,7 @@ async function iceServers() {
 }
 
 io.on('connection', (socket) => {
+  socket.emit('app_version', APP_VERSION); // kalkulyator ekranida turgan (hali kirmagan) telefon ham bilsin
   let me = null;
   let wrongTries = 0;
   let upload = null; // yuklanayotgan stiker to'plami

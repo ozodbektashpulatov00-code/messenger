@@ -106,7 +106,7 @@ Neon'ni ulash:
 - Misol ichida har bir funksiya bitta belgi bilan saqlanadi (`FN`: `s` = `sin(`), shuning uchun ⌫ uni butunlay o'chiradi.
 - Misoldagi raqamga tegilsa, kursor o'sha yerga qo'yiladi: ⌫ o'sha raqamni o'chiradi, yangi raqam o'sha yerga yoziladi. `calc.js` o'zgarsa, `index.html` va `sw.js` dagi `?v=` raqamini oshiring.
 - `public/calc.js`: tugma barmoq tekkan zahoti ishlaydi, titraydi; ⌫ ni bosib tursa hammasi tozalanadi; uzun misolda shrift kichrayadi.
-- `public/sw.js` (Service Worker): ilova fayllari telefonda saqlanadi, shuning uchun Render bepul tarifida server uxlab yotganda ham kalkulyator darhol ochiladi. Yangi versiya orqada yuklanadi va keyingi ochilishda ko'rinadi. Ilova fayllari ro'yxati o'zgarsa, `CACHE` nomini oshiring (`public/sw.js`).
+- `public/sw.js` (Service Worker): ilova fayllari telefonda saqlanadi, shuning uchun Render bepul tarifida server uxlab yotganda ham kalkulyator darhol ochiladi. Yangi versiya ochiq turgan ilovaga o'zi keladi: server har ulanishda versiyani aytadi, sahifa eskiroq bo'lsa, yangisini yuklab, odam hech narsa qilmayotgan lahzada o'zi qayta ochiladi (`updBlocked` — qo'ng'iroq, yozib olish, yuklash va yozish paytida kutadi; ochiq chat va yozilgan matn saqlanadi, qulflangan kalkulyator qulfligicha qoladi). Ilova fayllari ro'yxati o'zgarsa, `CACHE` nomini oshiring (`public/sw.js`).
 - Server javoblari gzip bilan siqiladi (`compression`).
 
 ## Stiker kutubxonasi

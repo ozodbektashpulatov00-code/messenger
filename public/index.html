@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta name="theme-color" content="#17212b">
 <meta name="robots" content="noindex">
+<meta name="app-ver" content="__APP_VER__">
 <link rel="manifest" href="/manifest.json">
 <link rel="icon" href="/icon-192.png">
 <link rel="apple-touch-icon" href="/icon-192.png">
@@ -631,8 +632,16 @@ function playIntro() {
   setTimeout(() => { if (!started) end(); }, 20000); // hech ko'rinmasa, ekranni to'sib qolmasin
 }
 const unlocked = new URLSearchParams(location.search).has('u');
+// Ilova o'zi yangilanib, sahifani qayta ochgan bo'lsa: ochiq chat o'z joyida davom etadi.
+// Bu belgi faqat chat ochiq turganda, qayta ochishdan bir lahza oldin qo'yiladi va bir marta ishlaydi.
+let resumed = null;
+try {
+  const r = JSON.parse(sessionStorage.getItem('resume'));
+  sessionStorage.removeItem('resume');
+  if (r && Math.abs(Date.now() - r.at) < 60000) resumed = r;
+} catch { /* xotira yopiq: oddiy ochilish */ }
 if (unlocked) { history.replaceState(null, '', '/'); playIntro(); }
-else Calc.show();
+else if (!resumed) Calc.show();
 // Ilova fayllari telefonda saqlanadi: keyingi safar server uxlab yotsa ham darhol ochiladi
 if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 </script>
@@ -965,10 +974,19 @@ const socket = io();
 // Server ismni tanimaguncha (ready) hech narsa jo'natilmaydi: aks holda u rad etilib, yo'qolib qoladi.
 let ready = false;
 let waiting = [];
+const inFlight = new Map();
 const rawEmit = socket.emit.bind(socket);
 const DROP = ['typing', 'presence', 'mark_read', 'call_signal', 'call_reject', 'call_end', 'call_accept'];
 socket.emit = (ev, ...args) => {
-  if (ready || ev === 'register') return rawEmit(ev, ...args);
+  if (ready || ev === 'register') {
+    const ack = args.at(-1);
+    if (typeof ack === 'function') { // javobi kutilayotgan ishlar: shu paytda ilova yangilanmaydi
+      const k = {};
+      inFlight.set(k, Date.now());
+      args[args.length - 1] = (...r) => { inFlight.delete(k); ack(...r); };
+    }
+    return rawEmit(ev, ...args);
+  }
   if (ev === 'call_invite') args.at(-1)?.({ ok: false, error: "Internet aloqasi yo'q. Biroz kutib, qayta urining." });
   else if (!DROP.includes(ev)) waiting.push([ev, args]);
   return socket;
@@ -984,7 +1002,7 @@ function showNet() {
     $('netBar').hidden = false;
   }, 1500);
 }
-socket.on('disconnect', () => { ready = false; showNet(); });
+socket.on('disconnect', () => { ready = false; inFlight.clear(); showNet(); });
 const $ = (id) => document.getElementById(id);
 
 let me = null;
@@ -1058,14 +1076,6 @@ function rememberLogin(res) {
 }
 
 // Parol qo'yilgan bo'lsa, stiker fayllari ham faqat kirganlarga ochiladi
-// Serverda ilova yangilangan bo'lsa, telefondagi saqlangan nusxa ham darhol yangilanadi
-// (aks holda server uxlab yotgan paytda ochilgan telefon eski ko'rinishda qolib ketardi)
-function checkVersion(v) {
-  if (!v || localStorage.getItem('appVer') === v) return;
-  navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {});
-  Promise.all(['/', '/calc.js?v=5'].map((u) => fetch(u, { cache: 'no-cache' })))
-    .then(() => localStorage.setItem('appVer', v)).catch(() => {});
-}
 const setFileKey = (res) => { if (res.fileKey) document.cookie = `fk=${res.fileKey}; path=/lib; max-age=31536000; samesite=lax`; };
 let wantLogin = false;
 function login() {
@@ -1101,6 +1111,7 @@ function login() {
     onReady(res);
     renderSidebar();
     loadLibrary(true);
+    if (resumed) afterUpdate(resumed);
   });
 }
 $('loginForm').onsubmit = (e) => { e.preventDefault(); login(); };
@@ -1134,7 +1145,7 @@ function enterChat() {
   if (localStorage.getItem('auto') && $('nameInput').value) login(); // avval kirgan bo'lsa, o'zi kiradi
 }
 Calc.onUnlock = () => { playIntro(); enterChat(); };
-if (unlocked) enterChat();
+if (unlocked || resumed) enterChat();
 // Suhbatni yopib, kalkulyatorga qaytadi
 $('lockBtn').onclick = () => { if (window.AndroidApp) AndroidApp.lock(); else location.replace('/'); };
 
@@ -1574,7 +1585,7 @@ async function pinMsg(chatId, msgId) {
   notice(msgId ? '📌 Xabar mahkamlandi' : 'Mahkamlangan xabar olib tashlandi');
 }
 
-function openChat(id, focusId = null) {
+function openChat(id, focusId = null, then) {
   hideSuggest(); // boshqa suhbatga o'tganda eski stiker tavsiyalari qolmasin
   if (id === currentChat && focusId && messages[id]) return focusMsg(focusId);
   endMode(true);
@@ -1598,6 +1609,7 @@ function openChat(id, focusId = null) {
     renderMessages();
     if (!res.newer) markReadNow();
     if (focusId) focusMsg(focusId);
+    then?.();
   });
   renderSidebar();
 }
@@ -5684,6 +5696,126 @@ addEventListener('online', reconnect);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) reconnect(); });
 addEventListener('offline', showNet);
 navigator.storage?.persist?.().catch(() => {}); // telefon stikerlar va xabarlarni o'zicha tozalamasin
+
+// ---------- Ilova o'zi yangilanadi ----------
+// Server har ulanishda hozirgi versiyani aytadi (yangisi chiqqanda ulanish uzilib-ulanadi). Sahifa eskiroq bo'lsa:
+// yangi nusxa oldin telefonga yuklab olinadi, keyin odam hech narsa qilmayotgan lahzada sahifa o'zi qayta ochiladi.
+const PAGE_VER = document.querySelector('meta[name=app-ver]').content;
+let newVer = null;     // serverdagi yangi versiya
+let gotVer = null;     // telefonga yuklab olingan versiya
+let updBusy = false, updNext = 0, updTries = 0;
+let lastTouch = 0;     // oxirgi marta ekranga tegilgan yoki yozilgan vaqt
+let filePicking = false; // rasm yoki fayl tanlash oynasi ochiq
+let formTouched = false; // oynadagi maydonga yozilgan, hali saqlanmagan
+function checkVersion(v) {
+  if (!v || PAGE_VER.startsWith('__') || v === newVer) return;
+  newVer = v === PAGE_VER ? null : v;
+  updNext = updTries = 0;
+  if (newVer) navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {});
+}
+socket.on('app_version', checkVersion);
+
+for (const ev of ['pointerdown', 'pointerup', 'touchmove', 'wheel', 'keydown', 'input']) {
+  document.addEventListener(ev, () => { lastTouch = Date.now(); }, { capture: true, passive: true });
+}
+document.addEventListener('pointerdown', () => { filePicking = false; }, true);
+document.addEventListener('click', (e) => { if (e.target.matches?.('input[type=file]')) filePicking = true; }, true);
+for (const ev of ['change', 'cancel']) {
+  document.addEventListener(ev, (e) => { if (e.target.matches?.('input[type=file]')) { filePicking = false; lastTouch = Date.now(); } }, true);
+}
+document.addEventListener('input', (e) => { if (e.target.closest?.('.sheet,#loginForm')) formTouched = true; }, true);
+
+// Hozir qayta ochilsa, odamning ishi buziladimi?
+function updBlocked() {
+  const idle = Date.now() - lastTouch, sec = 1000;
+  const shown = (id) => getComputedStyle($(id)).display !== 'none';
+  if (document.hidden || !socket.connected || idle < 2 * sec) return true;
+  if (filePicking || $('intro') || document.fullscreenElement) return true;
+  const calc = $('calc');
+  if (calc) return calc.querySelector('.ex').textContent !== '0' || calc.querySelector('.tag').textContent.includes('M'); // hisob yozilgan
+  const sheet = [...document.querySelectorAll('.sheet')].some((s) => getComputedStyle(s).display !== 'none');
+  if (!sheet && shown('app') && !shown('login')) formTouched = false;
+  if (!me) return wantLogin || (formTouched && idle < 180 * sec);
+  // Qo'ng'iroq, yozib olish, yuklash va ovozli ijro hech qachon uzilmaydi
+  if (!ready || pc || call || incoming || recState || vctx || zipSending || shown('busy') || document.querySelector('.stk-editor')) return true;
+  if ([...document.querySelectorAll('audio,video')].some((m) => !m.paused && !m.ended && !m.muted)) return true;
+  if ([...inFlight.values()].some((t) => Date.now() - t < 90 * sec)) return true;
+  // Yuborilayotgan xabarlar telefonda saqlangan, qayta ochilganda ham ketadi: uzoq kutilmaydi
+  if ((outbox.length || waiting.length) && idle < 300 * sec) return true;
+  if (sheet && (formTouched || idle < 180 * sec)) return true;
+  if (mode?.type === 'edit' && idle < 300 * sec) return true;
+  if ((selIds || shown('msgMenu') || shown('peekBox') || document.querySelector('.panel.open') || $('searchInput').value
+    || syncBusy || syncDirty.size) && idle < 60 * sec) return true;
+  // Yozayotgan bo'lsa: 30 soniya to'xtaguncha (yozilgani baribir saqlanadi)
+  return (document.activeElement?.matches('input,textarea') || $('input').value) && idle < 30 * sec;
+}
+// Yangi nusxani serverdan olib, telefondagi eskisining o'rniga qo'yadi
+async function fetchNewApp() {
+  const get = async (u) => { // qo'shimcha belgi: telefondagi saqlangan nusxa emas, serverdagisi kelsin
+    const r = await fetch(u + (u.includes('?') ? '&' : '?') + 'fresh=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) throw new Error(u);
+    return { u, body: await r.blob(), type: r.headers.get('Content-Type') || '' };
+  };
+  const page = await get('/');
+  const html = await page.body.text();
+  // Belgisi yo'q, lekin bizning sahifa: serverga bundan oldingi (belgisiz) versiya qaytarilgan
+  const v = /<meta name="app-ver" content="([^"]+)">/.exec(html)?.[1] || (html.includes('id="loginForm"') ? newVer : null);
+  if (!v || v === PAGE_VER) return null; // eski server hali javob beryapti
+  const files = [...html.matchAll(/<script src="(\/[^"]+)"/g)].map((m) => m[1]);
+  const all = [...await Promise.all(files.map(get)), page];
+  for (const name of window.caches ? await caches.keys() : []) {
+    if (!name.startsWith('shell-')) continue;
+    const c = await caches.open(name);
+    for (const f of all) await c.put(f.u, new Response(f.body, { headers: { 'Content-Type': f.type } }));
+  }
+  return v;
+}
+function reloadToNew() {
+  // Bir versiyaga 10 daqiqada bir martadan ortiq o'tilmaydi: sahifa to'xtovsiz qayta ochilib qolmasin
+  let tried = {};
+  try { tried = JSON.parse(sessionStorage.getItem('updTried')) || {}; } catch { /* birinchi marta */ }
+  if (Date.now() - (tried[gotVer] || 0) < 600000) { updNext = Date.now() + 60000; return; }
+  try {
+    sessionStorage.setItem('updTried', JSON.stringify({ ...tried, [gotVer]: Date.now() }));
+    if (!$('calc')) sessionStorage.setItem('resume', JSON.stringify({ at: Date.now(), ...(me ? keepPlace() : {}) }));
+  } catch { newVer = null; return; } // belgi qo'yib bo'lmasa, odam chatdan chiqib qolmasin
+  location.reload();
+}
+// Qayerda turgani va yozib ulgurgani
+function keepPlace() {
+  const edit = mode?.type === 'edit';
+  const box = $('messages').getBoundingClientRect(), mid = box.top + box.height / 2;
+  const seen = !currentChat || stickEnd ? null // tepaga surib, eski xabarlarni o'qiyotgan bo'lsa: ekran o'rtasidagi xabar
+    : [...$('messages').querySelectorAll('.msg:not(.pending)')].find((el) => el.getBoundingClientRect().bottom > mid);
+  return { me, chat: currentChat, from: seen?.dataset.id, text: edit ? draft : $('input').value, edit: edit ? $('input').value : undefined,
+    mode: mode && { type: mode.type, id: mode.msg.id }, focus: document.activeElement === $('input') };
+}
+function afterUpdate(r) {
+  resumed = null;
+  if (r.me === me && r.chat && chatOf(r.chat)) {
+    const chat = r.chat;
+    openChat(chat, r.from || null, () => {
+      const m = r.mode && (messages[chat] || []).find((x) => x.id === r.mode.id);
+      if (!m || mode || currentChat !== chat) return;
+      if (r.mode.type === 'reply') startReply(m);
+      else { startEdit(m); $('input').value = r.edit; autoGrow(); }
+    });
+    if (r.focus && canHover) $('input').focus();
+  }
+  if (r.me === me && r.text) { $('input').value = r.text; autoGrow(); }
+  notice('✨ Ilova yangilandi');
+}
+setInterval(async () => {
+  if (!newVer || updBusy || document.hidden || !socket.connected || Date.now() < updNext) return;
+  if (gotVer === newVer) { if (!updBlocked()) reloadToNew(); return; }
+  updBusy = true;
+  try {
+    const want = newVer;
+    gotVer = await fetchNewApp();
+    if (gotVer !== want) throw 0; // server almashayotgan payt
+  } catch { updNext = Date.now() + Math.min(300000, 5000 * 2 ** updTries++); } // 5, 10, 20 soniya ... 5 daqiqa
+  updBusy = false;
+}, 1000);
 
 // Android'dagi "orqaga" tugmasi: avval ochiq oynani yopadi. Yopiladigan narsa bo'lmasa — false
 window.appBack = () => {
