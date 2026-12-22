@@ -3,6 +3,23 @@
 const CACHE = 'shell-v5';
 const SHELL = ['/', '/calc.js?v=4', '/manifest.json', '/icon-192.png', '/icon-512.png', '/vendor/lottie_light.min.js', '/socket.io/socket.io.js'];
 const WAIT_MS = 2500;
+// Almashinadigan fon rasmlari (4 MB gacha) har daqiqada kerak: bir marta yuklanib, telefonda saqlanadi.
+// Oddiy brauzer keshi kichik bo'lgani uchun (ilovada ~20 MB) alohida saqlanadi; o'chirilgan rasmni sahifa tozalaydi.
+const WP_CACHE = 'fon-v1';
+const loading = new Map(); // bir vaqtda ikki marta so'ralsa ham bitta yuklash
+async function wallpaper(req) {
+  const cache = await caches.open(WP_CACHE).catch(() => null);
+  const saved = await cache?.match(req.url);
+  if (saved) return saved;
+  if (!loading.has(req.url)) {
+    loading.set(req.url, (async () => {
+      const res = await fetch(req);
+      if (res.ok) await cache?.put(req.url, res.clone()).catch(() => {}); // joy yetmasa ham rasm ko'rinadi
+      return res;
+    })().finally(() => loading.delete(req.url)));
+  }
+  return (await loading.get(req.url)).clone();
+}
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
@@ -11,7 +28,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== WP_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -19,6 +36,7 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  if (url.pathname.startsWith('/lib/_wp/')) return e.respondWith(wallpaper(e.request));
   const page = e.request.mode === 'navigate';
   const key = page ? '/' : url.pathname + url.search;
   if (!SHELL.includes(key)) return; // socket ulanishi va stikerlar bu yerda saqlanmaydi

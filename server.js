@@ -1711,7 +1711,7 @@ io.on('connection', (socket) => {
     ack({ ok: true });
   });
   // Almashinadigan fon: chat a'zolaridan istalgani rasm qo'shadi yoki olib tashlaydi.
-  // Qaysi rasm ko'rinishini telefon soatdan hisoblaydi (har 10 daqiqada keyingisi), shuning uchun hamma bir xil rasmni ko'radi.
+  // Qaysi rasm ko'rinishini telefon soatdan hisoblaydi (har daqiqada keyingisi), shuning uchun hamma bir xil rasmni ko'radi.
   const sendWp = (c) => emitTo(recipientsOf(c), 'chat_wp', { chatId: c.id, wp: c.wp.map((w) => w.id), by: me });
   socket.on('wp_add', async ({ chatId, image } = {}, ack = () => {}) => {
     const c = chats.get(chatId);
