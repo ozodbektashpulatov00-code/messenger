@@ -242,7 +242,8 @@ const MAX_ZIP_BYTES = 300 * 1024 * 1024;
 const ZIP_EXT = { tgs: 'tgs', webm: 'webm', webp: 'webp', png: 'png', jpg: 'jpg', jpeg: 'jpg', gif: 'gif' };
 const zipJobs = new Map(); // id -> ish
 const zipFile = (id) => path.join(ZIP_DIR, id + '.zip');
-const zipPublic = (j) => ({ id: j.id, state: j.state, name: j.name, size: j.size, received: j.received, sets: j.plan.length,
+const ZIP_CHUNK = 2 * 1024 * 1024; // yangi telefonlar bo'laklarni shu o'lchamda, bir nechtasini birdaniga yuboradi
+const zipPublic = (j) => ({ id: j.id, state: j.state, name: j.name, size: j.size, received: j.received, sets: j.sets ?? j.plan.length, got: j.got || null,
   made: j.made, replaced: j.replaced, files: j.files, doneFiles: j.doneFiles, skipped: j.skipped, big: j.big, error: j.error || null, at: j.at });
 let zipEmitAt = 0;
 function zipEmit(j, force = false) {
@@ -287,10 +288,13 @@ async function zipEntries(fh, size) {
   return out;
 }
 async function zipRead(fh, e) {
-  const head = Buffer.alloc(30);
-  await fh.read(head, 0, 30, e.off);
-  if (head.readUInt32LE(0) !== 0x04034b50) throw new Error('bad entry');
-  const start = e.off + 30 + head.readUInt16LE(26) + head.readUInt16LE(28);
+  let start = e.raw;
+  if (start === undefined) {
+    const head = Buffer.alloc(30);
+    await fh.read(head, 0, 30, e.off);
+    if (head.readUInt32LE(0) !== 0x04034b50) throw new Error('bad entry');
+    start = e.off + 30 + head.readUInt16LE(26) + head.readUInt16LE(28);
+  }
   const raw = Buffer.alloc(e.csize);
   await fh.read(raw, 0, e.csize, start);
   return e.method === 0 ? raw : zlib.inflateRawSync(raw, { maxOutputLength: MAX_UPLOAD_BYTES + 1 });
@@ -304,7 +308,8 @@ async function processZip(j) {
   let fh = null;
   try {
     fh = await fs.promises.open(zipFile(j.id), 'r');
-    const entries = await zipEntries(fh, j.size);
+    // Yangi telefonlar butun ZIP emas, faqat kerakli stikerlarning siqilgan baytlarini ketma-ket yuboradi (j.parts)
+    const entries = j.parts ? null : await zipEntries(fh, j.size);
     for (const g of j.plan) {
       const old = g.replace && userSets.find((x) => x.id === g.replace && x.owner === j.owner);
       if (!old && userSets.length >= MAX_USER_SETS) { j.error = "To'plamlar soni chegaraga yetdi"; break; }
@@ -316,8 +321,15 @@ async function processZip(j) {
       for (const idx of g.files.slice(0, MAX_SET_STICKERS)) {
         j.doneFiles++;
         zipEmit(j);
-        const e = entries[idx];
-        const ext = e && ZIP_EXT[(e.path.split('.').pop() || '').toLowerCase()];
+        let e, ext;
+        if (j.parts) {
+          const p = j.parts[idx];
+          e = p && { method: p.m, csize: p.c, usize: p.u, raw: p.o, flags: 0 };
+          ext = p && ZIP_EXT[p.x];
+        } else {
+          e = entries[idx];
+          ext = e && ZIP_EXT[(e.path.split('.').pop() || '').toLowerCase()];
+        }
         if (!e || !ext || e.flags & 1 || ![0, 8].includes(e.method)) { j.skipped++; continue; }
         if (e.usize > MAX_UPLOAD_BYTES) { j.big++; continue; }
         let buf;
@@ -356,6 +368,9 @@ async function processZip(j) {
   } finally {
     await fh?.close().catch(() => {});
     fs.rm(zipFile(j.id), { force: true }, () => {});
+    j.sets = j.plan.length;
+    delete j.parts; delete j.got; // bazada joy olmasin
+    j.plan = [];
     j.at = Date.now();
     scheduleSave();
     if (j.made) io.emit('library_changed');
@@ -367,8 +382,29 @@ app.post('/zip/:id', express.raw({ type: () => true, limit: '4mb' }), async (req
   const j = zipJobs.get(req.params.id);
   if (!j || !j.key || req.get('x-key') !== j.key) return res.status(404).json({ error: 'not-found' });
   if (j.state !== 'receiving') return res.json({ received: j.received, state: j.state });
-  const off = Number(req.query.off);
   const body = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  if (j.got) { // bo'lak raqami bilan: bir nechta bo'lak birdaniga, istalgan tartibda keladi
+    const k = Number(req.query.k), n = Math.ceil(j.size / ZIP_CHUNK);
+    const len = Math.min(ZIP_CHUNK, j.size - k * ZIP_CHUNK);
+    if (!Number.isInteger(k) || k < 0 || k >= n || body.length !== len) return res.status(409).json({ received: j.received, got: j.got, state: j.state });
+    if (!j.got.includes(k)) {
+      try {
+        await fs.promises.mkdir(ZIP_DIR, { recursive: true });
+        const fh = await fs.promises.open(zipFile(j.id), 'r+'); // fayl zip_start da ochilgan
+        try { await fh.write(body, 0, body.length, k * ZIP_CHUNK); } finally { await fh.close(); }
+      } catch (err) {
+        console.error('ZIP bo\'lagi yozilmadi:', err.message);
+        return res.status(503).json({ received: j.received, got: j.got, state: j.state });
+      }
+      if (zipJobs.get(j.id) !== j || j.state !== 'receiving') return res.json({ received: j.received, state: j.state });
+      if (!j.got.includes(k)) { j.got.push(k); j.received += body.length; }
+      j.at = Date.now();
+      if (j.got.length === n) { j.state = 'queued'; scheduleSave(); runZipJob(j); }
+      zipEmit(j);
+    }
+    return res.json({ received: j.received, state: j.state });
+  }
+  const off = Number(req.query.off);
   if (j.busy || off !== j.received || !body.length || j.received + body.length > j.size) return res.status(409).json({ received: j.received, state: j.state });
   j.busy = true;
   try {
@@ -1534,19 +1570,36 @@ io.on('connection', (socket) => {
   socket.on('zip_start', (data, ack = () => {}) => {
     if (!me) return ack({ ok: false, error: 'Avval kiring' });
     const size = Math.floor(Number(data?.size) || 0);
-    if (size < 22 || size > MAX_ZIP_BYTES) return ack({ ok: false, error: 'ZIP juda katta (300 MB gacha)' });
+    if (size < (Array.isArray(data?.parts) ? 1 : 22) || size > MAX_ZIP_BYTES) return ack({ ok: false, error: 'ZIP juda katta (300 MB gacha)' });
     const plan = (Array.isArray(data?.plan) ? data.plan : []).slice(0, MAX_USER_SETS).map((g) => ({
       name: String(g?.name || '').trim().slice(0, 40),
       replace: g?.replace && userSets.some((x) => x.id === g.replace && x.owner === me) ? String(g.replace) : null,
       files: (Array.isArray(g?.files) ? g.files : []).filter((n) => Number.isInteger(n) && n >= 0 && n < 100000).slice(0, MAX_SET_STICKERS),
     })).filter((g) => g.name && g.files.length);
+    // Yangi telefonlar: faqat kerakli fayllarning siqilgan baytlari (parts), ketma-ket
+    let parts = null;
+    if (Array.isArray(data?.parts)) {
+      if (data.parts.length > MAX_USER_SETS * MAX_SET_STICKERS) return ack({ ok: false, error: "Fayllar juda ko'p" });
+      parts = [];
+      let o = 0;
+      for (const p of data.parts) {
+        const m = Number(p?.m), c = Number(p?.c), u = Number(p?.u), x = String(p?.x || '').toLowerCase();
+        if (![0, 8].includes(m) || !Number.isInteger(c) || !Number.isInteger(u) || c < 0 || u < 0 || u > MAX_UPLOAD_BYTES || c > MAX_UPLOAD_BYTES * 2 || !ZIP_EXT[x]) return ack({ ok: false, error: "Yuklab bo'lmadi" });
+        parts.push({ m, c, u, x, o });
+        o += c;
+      }
+      if (o !== size) return ack({ ok: false, error: "Yuklab bo'lmadi" });
+      if (plan.some((g) => g.files.some((n) => n >= parts.length))) return ack({ ok: false, error: "Yuklab bo'lmadi" });
+    }
     if (!plan.length) return ack({ ok: false, error: 'Stiker fayli topilmadi' });
     const mine = [...zipJobs.values()].filter((x) => x.owner === me && ['receiving', 'queued', 'working'].includes(x.state));
     for (const x of mine) if (x.state === 'receiving') { zipJobs.delete(x.id); fs.rm(zipFile(x.id), { force: true }, () => {}); } // eski, tugamagan yuborish
     const id = 'z' + Date.now().toString(36) + crypto.randomBytes(4).toString('hex');
     const j = { id, key: crypto.randomBytes(16).toString('hex'), owner: me, name: String(data?.name || 'ZIP').slice(0, 80), size, received: 0,
-      state: 'receiving', plan, files: plan.reduce((n, g) => n + g.files.length, 0), doneFiles: 0, made: 0, replaced: 0, skipped: 0, big: 0, at: Date.now() };
+      state: 'receiving', plan, files: plan.reduce((n, g) => n + g.files.length, 0), doneFiles: 0, made: 0, replaced: 0,
+      skipped: Math.max(0, Math.floor(Number(data?.skipped) || 0)), big: Math.max(0, Math.floor(Number(data?.big) || 0)), at: Date.now() };
     fs.rmSync(zipFile(id), { force: true });
+    if (parts) { j.parts = parts; j.got = []; fs.mkdirSync(ZIP_DIR, { recursive: true }); fs.writeFileSync(zipFile(id), ''); }
     zipJobs.set(id, j);
     scheduleSave();
     ack({ ok: true, id, key: j.key });
