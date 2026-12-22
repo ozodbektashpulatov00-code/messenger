@@ -35,6 +35,7 @@ Bu bepul tunnel manzili har safar o'zgaradi. Doimiy manzil uchun xosting (Render
 - Ovozli xabar, dumaloq video xabar, galereyadan rasm va video (video 480px gacha kichraytiriladi, 60 soniya)
 - Ovozli va video qo'ng'iroq (faqat shaxsiy chatda). 45 soniyada javob bo'lmasa tugaydi; gaplashayotganda internet uzilsa, 15 soniya kutadi va ulanish qaytsa davom etadi; kamera ochilmasa ovozli davom etadi; telefon ovozni o'zi yoqmasa "🔊 Ovozni yoqish" tugmasi chiqadi; 40 soniyada ulanmasa sababi aytiladi
 - Qo'ng'iroq tarixi chatda: "📞 Chiquvchi qo'ng'iroq · 2:31", "O'tkazib yuborilgan qo'ng'iroq" (yozuvni faqat server yaratadi, `kind: 'call'`); yozuvni bosib qayta qo'ng'iroq qilish mumkin
+- Dumaloq video yozishda chapdagi 🔄 tugmasi old va orqa kamerani almashtiradi, yozuv va ovoz uzilmaydi (`flipVNote`): kamera kadrlari canvas'ga chiziladi va canvas yoziladi, chunki `MediaRecorder` trek almashsa to'xtaydi. Bitta kamerali qurilmada tugma chiqmaydi
 - Dumaloq video yozishda ⚡ tugmasi: ekran oppoq bo'lib, qorong'ida yuzni yoritadi (`setVnLight`; APK'da `AndroidApp.light` yorqinlikni ham oshiradi)
 - Kalkulyatordan chatga o'tishda yurakcha ichida O va Z animatsiyasi (`playIntro`, ekranga tegilsa o'tib ketadi). Animatsiya sahifa ekranga chiqqan paytda boshlanadi (APK sahifani orqada yuklasa ham o'tib ketmaydi); telefonda "animatsiyalarni o'chirish" yoqilgan bo'lsa, yurak va harflar harakatsiz, sekin paydo bo'ladi
 - "Yozmoqda..." belgisi (chat sarlavhasida va ro'yxatda)
