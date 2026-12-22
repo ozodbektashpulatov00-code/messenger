@@ -93,6 +93,11 @@ Neon'ni ulash:
 
 ## Kalkulyator
 - Natijasi 2027 chiqadigan istalgan amal hisoblanganda (= bosilganda) suhbat ochiladi: masalan `2000+27`, `4054÷2`, `3000−973`. Faqat `2027` terib = bosish ochmaydi. Eski maxsus amal ham ishlaydi.
+- Suhbatni ochadigan amal tarixga hech qachon yozilmaydi (`opensChat`), "=" ikki marta bosilib ketsa ham suhbat ochiladi.
+- Imkoniyatlar: qavs, foiz (200+10% = 220), ± , jonli natija, tarix (oxirgi 100 ta, faqat shu qurilmada: `localStorage.calcHist`; misol yoki natijaga tegilsa qaytadi), nusxa olish, "=" ni takrorlash (5+3 = = → 11), f(x) tugmasida ilmiy panel (√, daraja, sin/cos/tan, ln/log, π, e, x!, Deg/Rad, 2nd) va xotira (M+, M−, MR, MC). Telefon yonboshlatilsa, ilmiy panel yonida turadi.
+- Hisob o'nlik sonlarda (BigInt, 50 xona) bajariladi: 0.1+0.2 = 0.3, 1÷3 = ×3 = 1. Butun natija 21 xonagacha to'liq, qolganlari 15 xona.
+- Kompyuterda: raqamlar, `+ - * / % ( ) ^ !`, Enter, Backspace, Esc (tozalash), Ctrl+C, Ctrl+V.
+- Misol ichida har bir funksiya bitta belgi bilan saqlanadi (`FN`: `s` = `sin(`), shuning uchun ⌫ uni butunlay o'chiradi.
 - Misoldagi raqamga tegilsa, kursor o'sha yerga qo'yiladi: ⌫ o'sha raqamni o'chiradi, yangi raqam o'sha yerga yoziladi. `calc.js` o'zgarsa, `index.html` va `sw.js` dagi `?v=` raqamini oshiring.
 - `public/calc.js`: tugma barmoq tekkan zahoti ishlaydi, titraydi; ⌫ ni bosib tursa hammasi tozalanadi; uzun misolda shrift kichrayadi.
 - `public/sw.js` (Service Worker): ilova fayllari telefonda saqlanadi, shuning uchun Render bepul tarifida server uxlab yotganda ham kalkulyator darhol ochiladi. Yangi versiya orqada yuklanadi va keyingi ochilishda ko'rinadi. Ilova fayllari ro'yxati o'zgarsa, `CACHE` nomini oshiring (`public/sw.js`).
