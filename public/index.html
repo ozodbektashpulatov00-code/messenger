@@ -534,6 +534,9 @@ button{border-radius:10px}
 #askCancel,#upCancel,#makeCancel{text-align:center!important;color:var(--accent)!important;font-weight:600!important}
 #logoutBtn{color:var(--red)!important}
 #setsUpload{color:var(--accent)}
+#pushRow{display:flex;align-items:center;gap:4px;margin:0 10px 8px;border-radius:12px;background:var(--panel2)}
+#pushRow[hidden]{display:none}
+#pushRowGo{flex:1;min-width:0;padding:11px 12px;border:0;background:none;color:var(--text);font-size:14px;font-weight:500;text-align:left}
 #setupBox .lbl,#setupBox label{color:var(--accent);font-size:14px;font-weight:600;margin-top:4px}
 .seg{border-radius:12px}
 .seg button{border-radius:9px}
@@ -682,6 +685,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
       <button id="setupBtn" class="icon-btn" aria-label="Sozlamalar" title="Sozlamalar"><svg class="ic" aria-hidden="true"><use href="#i-gear"/></svg></button>
     </header>
     <div class="search"><input id="searchInput" type="search" placeholder="🔍 Qidirish: chat yoki xabar" aria-label="Qidirish" autocomplete="off"></div>
+    <div id="pushRow" hidden><button id="pushRowGo"></button><button id="pushRowX" class="icon-btn" aria-label="Yopish"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button></div>
     <div id="lists">
       <div id="searchResults" hidden></div>
       <div id="chatList"></div>
@@ -913,6 +917,8 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
     </div>
     <span class="lbl">🔔 Bildirishnoma</span>
     <p class="hint" id="notifHint"></p>
+    <button id="notifTest" class="gray" hidden></button>
+    <p class="hint" id="notifRes" style="white-space:pre-line" hidden></p>
     <button id="notifBtn" class="gray"></button>
     <button id="pinChangeBtn" class="gray">🔑 PIN kodni o'zgartirish</button>
     <button id="logoutBtn" class="gray">Chiqish</button>
@@ -1061,7 +1067,7 @@ let pinMode = null; // null | 'enter' — PIN so'raldi | 'new' — yangi PIN o'y
 let isAdmin = false;
 // Kirish ma'lumotlari: avval kirgan telefon kalit (token) yuboradi, PIN so'ralmaydi
 function credentials(name) {
-  const c = { name, password: $('passInput').value, v: 2 };
+  const c = { name, password: $('passInput').value, v: 2, active: !document.hidden };
   const tok = localStorage.getItem('tok');
   if (tok && localStorage.getItem('name') === name) c.token = tok;
   if (pinMode === 'enter') c.pin = $('pinInput').value.trim();
@@ -1163,6 +1169,7 @@ $('logoutBtn').onclick = async () => {
   localStorage.removeItem('pass');
   localStorage.removeItem('myAvatar');
   localStorage.removeItem('lockDraft');
+  localStorage.removeItem('pushOn'); // qayta kirganda bildirishnoma o'chiqligi eslatiladi
   cacheClear().finally(() => location.reload());
 };
 // ---------- Qulflash ----------
@@ -3065,6 +3072,7 @@ const cacheGone = (id, all) => cacheTx(['msgs', 'meta', 'gone'], (tx) => {
 async function onReady(res) {
   ready = true;
   showNet();
+  socket.emit('presence', { active: !document.hidden }); // ulanayotganda fonga o'tgan bo'lishi mumkin
   syncPush();
   if (localStorage.getItem('cacheOwner') !== me) {
     if (localStorage.getItem('cacheOwner')) { await cacheClear(); await kvSet('chatList', []); localStorage.removeItem('myAvatar'); }
@@ -5800,39 +5808,43 @@ async function currentSub() {
   const reg = await navigator.serviceWorker.getRegistration();
   return (await reg?.pushManager.getSubscription()) || null;
 }
-// Yoqilgan bo'lsa, obunani serverga qayta yuboradi (server kaliti o'zgargan bo'lsa — yangidan obuna bo'ladi)
+const inTime = (p, ms, text) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(text)), ms))]);
+// Shu telefonni obuna qiladi va serverga yozdiradi. Server kaliti o'zgargan yoki obuna eskirgan bo'lsa — yangidan
+async function subscribePush() {
+  const r = await inTime(emitAsync('push_key', null), 15000, 'Server javob bermadi');
+  if (!r?.ok) throw new Error('Server javob bermadi');
+  const reg = await inTime(navigator.serviceWorker.ready, 15000, "Ilova hali to'liq yuklanmadi. Uni yopib, qayta oching");
+  for (let i = 0; ; i++) {
+    let sub = await reg.pushManager.getSubscription();
+    if (sub && (i || !sameKey(sub.options?.applicationServerKey, r.key))) { await sub.unsubscribe().catch(() => {}); sub = null; }
+    if (!sub) sub = await inTime(reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(r.key) }), 30000, 'Google xizmati javob bermadi');
+    const res = await inTime(emitAsync('push_sub', { sub: sub.toJSON() }), 15000, 'Server javob bermadi');
+    if (res?.ok) return sub;
+    if (!res?.gone || i) throw new Error(res?.error || "Bo'lmadi");
+  }
+}
+// Yoqilgan bo'lsa, har kirishda obuna serverga qayta yuboriladi
 async function syncPush() {
   try {
-    if (localStorage.getItem('pushOn') !== '1' || !pushSupported() || Notification.permission !== 'granted') return;
-    const r = await emitAsync('push_key', null);
-    if (!r?.ok) return;
-    const reg = await navigator.serviceWorker.ready;
-    let sub = await reg.pushManager.getSubscription();
-    if (sub && !sameKey(sub.options?.applicationServerKey, r.key)) { await sub.unsubscribe().catch(() => {}); sub = null; }
-    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(r.key) });
-    const res = await emitAsync('push_sub', { sub: sub.toJSON() });
-    if (!res?.ok) console.warn('push_sub', res?.error);
+    if (localStorage.getItem('pushOn') === '1' && pushSupported() && Notification.permission === 'granted') await subscribePush();
   } catch (e) { console.warn('push', e); }
+  renderPushRow();
 }
 async function pushOn() {
   if (!pushSupported()) return alert(isIOS ? "iPhone'da avval saytni bosh ekranga qo'shing (pastdagi yo'riqnoma)." : "Bu brauzer bildirishnomani qo'llamaydi. Chrome'da oching.");
   const perm = await Notification.requestPermission();
-  if (perm !== 'granted') return renderNotif();
+  if (perm !== 'granted') {
+    if (perm === 'default') alert("Ruxsat berilmadi. «Yoqish»ni yana bosing va telefon so'raganda «Ruxsat berish»ni tanlang.");
+    return renderNotif();
+  }
   showBusy('Bildirishnoma yoqilmoqda...');
   try {
-    const r = await emitAsync('push_key', null);
-    if (!r?.ok) throw new Error('Server javob bermadi');
-    const reg = await navigator.serviceWorker.ready;
-    let sub = await reg.pushManager.getSubscription();
-    if (sub && !sameKey(sub.options?.applicationServerKey, r.key)) { await sub.unsubscribe().catch(() => {}); sub = null; }
-    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(r.key) });
-    const res = await emitAsync('push_sub', { sub: sub.toJSON() });
-    if (!res?.ok) throw new Error(res?.error || "Bo'lmadi");
+    await subscribePush();
     localStorage.setItem('pushOn', '1');
     notice('🔔 Bildirishnoma yoqildi');
   } catch (e) {
     hideBusy();
-    alert("Bildirishnomani yoqib bo'lmadi: " + (e.message || e));
+    alert("Bildirishnomani yoqib bo'lmadi: " + (/push service/i.test(e.message) ? "bu brauzerda Google bildirishnoma xizmati yo'q. Chrome'da oching." : e.message || e));
   }
   renderNotif();
 }
@@ -5840,31 +5852,90 @@ async function pushOff() {
   localStorage.setItem('pushOn', '0');
   const sub = await currentSub().catch(() => null);
   if (sub) {
-    await emitAsync('push_unsub', { endpoint: sub.endpoint }).catch(() => {});
+    await inTime(emitAsync('push_unsub', { endpoint: sub.endpoint }), 5000, '').catch(() => {});
     await sub.unsubscribe().catch(() => {});
   }
 }
-async function renderNotif() {
-  const hint = $('notifHint'), btn = $('notifBtn');
-  btn.hidden = false;
-  if (isIOS && !standalone()) {
-    hint.textContent = "iPhone'da: Safari'da pastdagi «Ulashish» (□↑) → «Bosh ekranga qo'shish». Keyin bosh ekrandagi Kalkulyator'dan kirib, shu yerdan yoqing (iOS 16.4 va yangisi).";
-    btn.hidden = true;
-    return;
-  }
-  if (!pushSupported()) { hint.textContent = "Bu brauzerda bildirishnoma ishlamaydi. Telefonda Chrome orqali oching."; btn.hidden = true; return; }
-  if (Notification.permission === 'denied') {
-    hint.textContent = "Brauzer bildirishnomani taqiqlagan. Manzil satridagi 🔒 belgisi → «Bildirishnomalar» → «Ruxsat berish», keyin sahifani yangilang.";
-    btn.hidden = true;
-    return;
-  }
-  const on = localStorage.getItem('pushOn') === '1' && Notification.permission === 'granted' && !!(await currentSub().catch(() => null));
-  hint.textContent = on
-    ? "Yoqilgan. Xabar kelganda faqat «Hisoblashni bajaring» chiqadi — matn ham, kimdanligi ham ko'rinmaydi. Ilova ochiq turganda chiqmaydi."
-    : "Xabar kelganda telefonda faqat «Hisoblashni bajaring» deb chiqadi. Kim yozgani va nima yozgani ko'rinmaydi.";
-  btn.textContent = on ? "🔕 O'chirish" : '🔔 Yoqish';
-  btn.onclick = async () => { btn.disabled = true; if (on) { await pushOff(); notice("🔕 Bildirishnoma o'chirildi"); } else await pushOn(); btn.disabled = false; renderNotif(); };
+const XIAOMI_HELP = "Xiaomi/Redmi: telefon sozlamalari → Ilovalar → Chrome:\n• Bildirishnomalar — yoqilgan\n• Avtomatik ishga tushirish — yoqilgan\n• Batareya — cheklovsiz";
+// 'on' | 'off' | 'denied' | 'ios' | 'apk' | 'none'
+async function pushStatus() {
+  if (window.AndroidApp) return 'apk';
+  if (isIOS && !standalone()) return 'ios';
+  if (!pushSupported()) return 'none';
+  if (Notification.permission === 'denied') return 'denied';
+  return localStorage.getItem('pushOn') === '1' && Notification.permission === 'granted' && await currentSub().catch(() => null) ? 'on' : 'off';
 }
+async function lastPushAt() {
+  try { return (await (await caches.match('/push-log', { cacheName: 'push-log' }))?.json())?.at || 0; } catch { return 0; }
+}
+async function renderNotif() {
+  const hint = $('notifHint'), btn = $('notifBtn'), test = $('notifTest');
+  const st = await pushStatus(), at = st === 'on' ? await lastPushAt() : 0;
+  btn.hidden = st !== 'on' && st !== 'off';
+  test.hidden = st !== 'on';
+  if (st !== 'on') $('notifRes').hidden = true;
+  hint.textContent = {
+    on: "Yoqilgan. Xabar kelganda faqat «Hisoblashni bajaring» chiqadi — matn ham, kimdanligi ham ko'rinmaydi. Ilova ochiq turganda chiqmaydi."
+      + (at ? ` Oxirgisi shu telefonga ${lastPushText(at)} keldi.` : ''),
+    off: "O'chiq. Yoqsangiz, xabar kelganda telefonda faqat «Hisoblashni bajaring» deb chiqadi. Kim yozgani va nima yozgani ko'rinmaydi.",
+    denied: "Telefon bildirishnomani taqiqlagan. Chrome'ni oching: ⋮ → Sozlamalar → Sayt sozlamalari → Bildirishnomalar → shu saytga ruxsat bering. Telefon sozlamalarida Chrome bildirishnomalari ham yoqilgan bo'lsin. Keyin ilovani yopib, qayta oching.",
+    ios: "iPhone'da: Safari'da pastdagi «Ulashish» (□↑) → «Bosh ekranga qo'shish». Keyin bosh ekrandagi Kalkulyator'dan kirib, shu yerdan yoqing (iOS 16.4 va yangisi).",
+    apk: "APK ilovada bildirishnoma ishlamaydi. Saytni Chrome'da oching, ⋮ → «Bosh ekranga qo'shish», keyin o'sha belgidan kirib, shu yerdan yoqing.",
+    none: "Bu brauzerda bildirishnoma ishlamaydi. Telefonda Chrome orqali oching.",
+  }[st];
+  btn.textContent = st === 'on' ? "🔕 O'chirish" : '🔔 Yoqish';
+  btn.onclick = async () => {
+    btn.disabled = true;
+    try { if (st === 'on') { await pushOff(); notice("🔕 Bildirishnoma o'chirildi"); } else await pushOn(); } finally { btn.disabled = false; }
+    renderNotif();
+  };
+  if (!test.dataset.step) testStep('now');
+  renderPushRow();
+}
+const lastPushText = (t) => (new Date(t).toDateString() === new Date().toDateString() ? `bugun ${hhmm(t)} da` : `${new Date(t).toLocaleDateString('ru-RU')} ${hhmm(t)} da`);
+// Sinov ikki qadam: avval ilova ochiq holda (yo'l ishlayaptimi), keyin yopiq holda (telefon uni to'xtatib qo'ymayaptimi)
+function testStep(step) {
+  $('notifTest').dataset.step = step;
+  $('notifTest').textContent = step === 'now' ? "🧪 Sinab ko'rish" : '🧪 Endi ilovani yopib sinash';
+}
+$('notifTest').onclick = async () => {
+  const btn = $('notifTest'), out = $('notifRes'), later = btn.dataset.step === 'later';
+  const say = (t) => { out.textContent = t; out.hidden = false; };
+  btn.disabled = true;
+  say('Tekshirilmoqda...');
+  let stop = () => {};
+  try {
+    let sub = await subscribePush();
+    const came = new Promise((yes) => {
+      const on = (e) => { if (e.data?.t === 'push') yes(e.data); };
+      navigator.serviceWorker.addEventListener('message', on);
+      stop = () => navigator.serviceWorker.removeEventListener('message', on);
+    });
+    const ask = () => inTime(emitAsync('push_test', { endpoint: sub.endpoint, later }), 20000, 'Server javob bermadi');
+    let r = await ask();
+    if ([404, 410].includes(r?.code)) { sub = await subscribePush(); await new Promise((ok) => setTimeout(ok, 2100)); r = await ask(); } // obuna eskirgan ekan: yangisi bilan
+    if (!r?.ok) say(`❌ Server yubora olmadi${r?.code ? ` (kod ${r.code})` : ''}. ${r?.error || 'Birozdan keyin qayta urinib ko\'ring.'}`);
+    else if (later) {
+      say(`⏱ 15 soniyadan keyin keladi. Hozir ilovani yoping va kuting.\n\nKelmasa, telefon Chrome'ni to'xtatib qo'yyapti. ${XIAOMI_HELP}`);
+      testStep('now');
+    } else {
+      const got = await Promise.race([came, new Promise((ok) => setTimeout(ok, 20000, null))]);
+      if (!got) say(`❌ Server yubordi, lekin telefonga yetib kelmadi. Internetni tekshiring. ${XIAOMI_HELP}`);
+      else if (!got.shown) say(`⚠️ Telefonga keldi, lekin ekranga chiqarishga ruxsat yo'q. ${XIAOMI_HELP}`);
+      else { say("✅ Telefonga keldi. Ekran tepasida «Hisoblashni bajaring» ko'rinmasa, telefon sozlamalarida Chrome bildirishnomalarini yoqing."); testStep('later'); }
+    }
+  } catch (e) { say('❌ ' + (e.message || e)); }
+  stop();
+  btn.disabled = false;
+};
+// Chatlar ro'yxati tepasida: bildirishnoma o'chiq yoki ishlamay qolgan bo'lsa aytib turadi (o'zi o'chirgan yoki ✕ bosgan bo'lsa — yo'q)
+async function renderPushRow() {
+  const st = me ? await pushStatus() : 'on', off = localStorage.getItem('pushOn') === '0';
+  $('pushRow').hidden = st === 'on' || off || localStorage.getItem('pushAsk') === 'no';
+  $('pushRowGo').textContent = st === 'off' ? "🔔 Bildirishnoma o'chiq. Yoqish" : '🔕 Bildirishnoma kelmaydi. Sababi';
+}
+$('pushRowGo').onclick = () => { openSetup(); $('notifHint').scrollIntoView({ block: 'center' }); };
+$('pushRowX').onclick = () => { localStorage.setItem('pushAsk', 'no'); $('pushRow').hidden = true; };
 // Ilova ochilganda eski bildirishnoma olib tashlanadi
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || !pushSupported()) return;

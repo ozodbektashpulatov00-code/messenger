@@ -889,23 +889,53 @@ function setupPush() {
   const subject = /^https:\/\//.test(process.env.RENDER_EXTERNAL_URL || '') ? process.env.RENDER_EXTERNAL_URL : 'mailto:push@kalkulyator.app';
   webpush.setVapidDetails(subject, pushState.pub, pushState.priv);
 }
-const lastPush = new Map(); // ism -> oxirgi bildirishnoma vaqti
-function pushTo(name, chatId = null) {
-  if (chatId && users.get(name)?.mutes?.includes(chatId)) return; // bu odam shu chat ovozini o'chirgan
-  // Ilova shu odamning biror telefonida ekranda ochiq bo'lsa, bildirishnoma kerak emas
-  if ([...(devices.get(name)?.values() || [])].some(Boolean)) return;
-  const u = users.get(name);
-  const valid = new Set((u?.tokens || []).map((t) => t.h));
-  const subs = (pushState.subs[name] || []).filter((s) => valid.has(s.tok)); // "Chiqish" qilgan yoki PIN almashgan telefonga bormaydi
-  if (!subs.length || Date.now() - (lastPush.get(name) || 0) < PUSH_GAP_MS) return;
-  lastPush.set(name, Date.now());
-  for (const s of subs) {
-    webpush.sendNotification({ endpoint: s.endpoint, keys: s.keys }, '{"t":"c"}', { TTL: 6 * 3600, urgency: 'high', topic: 'calc' })
-      .catch((err) => {
-        if ([404, 410].includes(err.statusCode)) { if (dropSub(name, s.endpoint)) scheduleSave(); } // obuna eskirgan
-        else console.error('Bildirishnoma yuborilmadi:', err.statusCode || err.message);
-      });
+const PUSH_WAIT_MS = Number(process.env.PUSH_WAIT_MS) || 10000; // boshqa qurilmada ochiq bo'lsa: shuncha vaqtda o'qilmasa, telefonga boradi
+const lastPush = new Map();   // obuna manzili -> oxirgi bildirishnoma vaqti
+const pushWaits = new Set();  // '<ism> <chatId>' — o'qilishi kutilayotganlar
+const goneSubs = new Set();   // push xizmati "bunday obuna yo'q" degan manzillar: telefon yangidan obuna bo'ladi
+const sockTok = new Map();    // socket.id -> qurilma kaliti izi
+const deviceOpen = (name, tok) => [...(devices.get(name) || [])].some(([sid, on]) => on && sockTok.get(sid) === tok);
+async function sendPush(name, sub, ttl = 6 * 3600) {
+  try {
+    await webpush.sendNotification({ endpoint: sub.endpoint, keys: sub.keys }, '{"t":"c"}', { TTL: ttl, urgency: 'high', topic: 'calc' });
+    return { ok: true };
+  } catch (err) {
+    const code = err.statusCode || 0;
+    if ([404, 410].includes(code)) { // obuna eskirgan
+      if (goneSubs.size > 1000) goneSubs.clear();
+      goneSubs.add(sub.endpoint);
+      if (dropSub(name, sub.endpoint)) scheduleSave();
+    } else console.error('Bildirishnoma yuborilmadi:', code || err.message, String(err.body || '').slice(0, 200));
+    return { ok: false, code };
   }
+}
+const isMuted = (name, chatId) => !!users.get(name)?.mutes?.includes(chatId); // bu odam shu chat ovozini o'chirgan
+// Shu odamning ilova ekranda ochiq TURMAGAN hamma telefonlariga
+function pushNow(name) {
+  const valid = new Set((users.get(name)?.tokens || []).map((t) => t.h)); // "Chiqish" qilgan yoki PIN almashgan telefonga bormaydi
+  for (const s of pushState.subs[name] || []) {
+    if (!valid.has(s.tok) || deviceOpen(name, s.tok) || Date.now() - (lastPush.get(s.endpoint) || 0) < PUSH_GAP_MS) continue;
+    lastPush.set(s.endpoint, Date.now());
+    sendPush(name, s);
+  }
+}
+const unreadSince = (c, name, t) => c.messages.some((m) => m.time >= t && m.from !== name && m.kind !== 'sys'
+  && !(m.readBy || []).includes(name) && visibleTo(m, name) && m.time > clearedAt(c, name));
+function pushTo(name, c) {
+  if (isMuted(name, c.id) || !pushState.subs[name]?.length) return;
+  if (![...(devices.get(name)?.values() || [])].some(Boolean)) return pushNow(name);
+  // Ilova biror qurilmada ochiq (masalan, kompyuterda): o'sha yerda o'qilmasa, telefonga ham boradi
+  const key = `${name} ${c.id}`, since = Date.now() - 1000;
+  if (pushWaits.has(key)) return;
+  pushWaits.add(key);
+  setTimeout(() => {
+    pushWaits.delete(key);
+    if (chats.get(c.id) === c && isMember(c, name) && !isMuted(name, c.id) && unreadSince(c, name, since)) pushNow(name);
+  }, PUSH_WAIT_MS).unref();
+}
+// Telefon "ochiqman" deb turib aloqasi jim uzilgan: shu orada kelgan xabarlar unga yetib bormagan
+function pushMissed(name, ms) {
+  for (const c of chats.values()) if (isMember(c, name) && !isMuted(name, c.id) && unreadSince(c, name, Date.now() - ms)) return pushNow(name);
 }
 
 // ---- Server qayta ishga tushganda suhbatlarni tiklash ----
@@ -1213,7 +1243,9 @@ io.on('connection', (socket) => {
     if (u.avatar === undefined) u.avatar = null;
     ensureSaved(name);
     if (!devices.has(name)) devices.set(name, new Map());
-    devices.get(name).set(socket.id, true);
+    // Orqa fonda turgan ilova ham (server yangilansa, internet uzilsa) o'zi qayta ulanadi: u "ochiq" deb hisoblanmasin
+    devices.get(name).set(socket.id, data?.active !== false);
+    sockTok.set(socket.id, myToken);
     scheduleSave();
     me = name;
     broadcastUsers();
@@ -1248,6 +1280,7 @@ io.on('connection', (socket) => {
     u.tokens = [];
     const token = issueToken(u);
     myToken = tokenHash(token);
+    sockTok.set(socket.id, myToken);
     scheduleSave();
     kickDevices(me, socket.id, 'pin_changed');
     ack({ ok: true, token });
@@ -1439,7 +1472,7 @@ io.on('connection', (socket) => {
     const recipients = [...c.members];
     emitTo(recipients, 'message', { chatId: c.id, msg });
     ack({ ok: true });
-    for (const n of recipients) if (n !== me) pushTo(n, c.id);
+    for (const n of recipients) if (n !== me) pushTo(n, c);
   });
 
   // Xabar xotirada yo'q, lekin bazadagi eski qismga tegishli (telefondan so'rash kerak emas)
@@ -1914,9 +1947,10 @@ io.on('connection', (socket) => {
     if (!okPushEndpoint(endpoint) || !/^[A-Za-z0-9_-]{40,120}$/.test(keys.p256dh) || !/^[A-Za-z0-9_-]{10,40}$/.test(keys.auth)) {
       return ack({ ok: false, error: "Bu brauzer bildirishnomasini qo'llab bo'lmadi" });
     }
+    if (goneSubs.has(endpoint)) return ack({ ok: false, gone: true });
     // Bitta telefon bitta egaga: boshqa ism bilan kirgan bo'lsa, eskisidan olib tashlanadi
     for (const n of Object.keys(pushState.subs)) dropSub(n, endpoint);
-    const list = (pushState.subs[me] || []).slice(-(MAX_SUBS - 1));
+    const list = (pushState.subs[me] || []).filter((s) => s.tok !== myToken).slice(-(MAX_SUBS - 1)); // shu telefonning eski obunasi o'rniga
     list.push({ endpoint, keys, tok: myToken, at: Date.now() });
     pushState.subs[me] = list;
     scheduleSave();
@@ -1924,6 +1958,20 @@ io.on('connection', (socket) => {
   });
   socket.on('push_unsub', ({ endpoint } = {}, ack = () => {}) => {
     if (me && dropSub(me, String(endpoint || ''))) scheduleSave();
+    ack({ ok: true });
+  });
+
+  // Sinov: bildirishnoma faqat so'ragan telefonning o'ziga boradi. later — ilovani yopishga ulgurish uchun 15 soniyadan keyin
+  let testAt = 0, testTimer = null;
+  socket.on('push_test', async ({ endpoint, later } = {}, ack = () => {}) => {
+    const sub = me && (pushState.subs[me] || []).find((s) => s.endpoint === endpoint && s.tok === myToken);
+    if (!sub) return ack({ ok: false, none: true });
+    if (Date.now() - testAt < 2000) return ack({ ok: false, error: 'Biroz kuting' });
+    testAt = Date.now();
+    if (!later) return ack(await sendPush(me, sub, 60));
+    const name = me;
+    clearTimeout(testTimer);
+    testTimer = setTimeout(() => sendPush(name, sub, 600), Number(process.env.PUSH_TEST_MS) || 15000);
     ack({ ok: true });
   });
 
@@ -2107,6 +2155,7 @@ io.on('connection', (socket) => {
     const mine = devices.get(me);
     if (!u || !mine?.has(socket.id) || mine.get(socket.id) === !!active) return;
     mine.set(socket.id, !!active);
+    if (active) for (const s of pushState.subs[me] || []) if (s.tok === myToken) lastPush.delete(s.endpoint); // ilovani ochib ko'rdi: keyingi xabar yana jiringlaydi
     u.lastSeen = Date.now();
     scheduleSave();
     broadcastUsers();
@@ -2168,15 +2217,18 @@ io.on('connection', (socket) => {
     if (me && mine?.peer === to && mine.sid === socket.id) emitCall(to, 'call_signal', { from: me, data });
   });
 
-  socket.on('disconnect', () => {
+  socket.on('disconnect', (reason) => {
     dropUpload();
+    sockTok.delete(socket.id);
     if (!me) return;
     const u = users.get(me);
     const mine = devices.get(me);
     if (!u || !mine?.has(socket.id)) return;
-    if (mine.get(socket.id)) u.lastSeen = Date.now();
+    const wasOpen = mine.get(socket.id);
+    if (wasOpen) u.lastSeen = Date.now();
     mine.delete(socket.id);
     if (!mine.size) devices.delete(me);
+    if (wasOpen && reason === 'ping timeout') pushMissed(me, 75000); // jim uzilish 70 soniyagacha bilinmaydi
     scheduleSave();
     const callNow = inCall.get(me);
     if (callNow?.sid === socket.id && callNow.call.acceptedAt) {

@@ -8,6 +8,7 @@ const loading = new Map(); // bir vaqtda ikki marta so'ralsa ham bitta yuklash
 // Server uyg'onganda har stikerni bazadan qayta o'qimaydi (vaqt ham, bepul trafik ham tejaladi).
 const STK_CACHE = 'stiker-v1';
 const STK_RE = /^\/lib\/[a-z0-9]{2,40}\/\d{3}\.(tgs|webm|webp|png|jpg|gif)$/;
+const PUSH_LOG = 'push-log'; // oxirgi bildirishnoma qachon kelgani (sozlamalarda ko'rinadi)
 const STK_MAX = 6000; // shundan oshsa, eng eskilari o'chiriladi
 let stkPuts = 0;
 async function trimStickers(cache) {
@@ -38,7 +39,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== STK_CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== STK_CACHE && k !== PUSH_LOG).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -72,13 +73,18 @@ self.addEventListener('fetch', (e) => {
 // Server faqat "yangi narsa bor" deydi: xabar matni ham, kimdan kelgani ham yo'q.
 // Telefonda faqat "Hisoblashni bajaring" chiqadi (kalkulyator ko'rinishi saqlanadi).
 self.addEventListener('push', (e) => {
-  e.waitUntil(self.registration.showNotification('Kalkulyator', {
-    body: 'Hisoblashni bajaring',
-    icon: '/icon-192.png',
-    badge: '/icon-192.png',
-    tag: 'calc',      // bir nechta xabar bitta yozuvga birlashadi
-    renotify: true,
-  }));
+  e.waitUntil((async () => {
+    const shown = await self.registration.showNotification('Kalkulyator', {
+      body: 'Hisoblashni bajaring',
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      tag: 'calc',      // bir nechta xabar bitta yozuvga birlashadi
+      renotify: true,
+    }).then(() => true, () => false);
+    const log = { t: 'push', at: Date.now(), shown };
+    await caches.open(PUSH_LOG).then((c) => c.put('/push-log', new Response(JSON.stringify(log)))).catch(() => {});
+    for (const c of await self.clients.matchAll({ includeUncontrolled: true })) c.postMessage(log);
+  })());
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
