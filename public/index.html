@@ -597,7 +597,7 @@ button{border-radius:10px}
 </style>
 </head>
 <body>
-<script src="/calc.js?v=3"></script>
+<script src="/calc.js?v=4"></script>
 <script>
 // Android ilova kalkulyatorni o'zida ko'rsatib, saytni ?u=1 bilan ochadi
 // Chatga o'tish animatsiyasi. Harflar: Fleur De Leah shrifti (SIL Open Font License). Ekranga tegilsa, darhol o'tadi.
@@ -1076,7 +1076,7 @@ function rememberLogin(res) {
 function checkVersion(v) {
   if (!v || localStorage.getItem('appVer') === v) return;
   navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {});
-  Promise.all(['/', '/calc.js?v=3'].map((u) => fetch(u, { cache: 'no-cache' })))
+  Promise.all(['/', '/calc.js?v=4'].map((u) => fetch(u, { cache: 'no-cache' })))
     .then(() => localStorage.setItem('appVer', v)).catch(() => {});
 }
 const setFileKey = (res) => { if (res.fileKey) document.cookie = `fk=${res.fileKey}; path=/lib; max-age=31536000; samesite=lax`; };
