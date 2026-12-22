@@ -594,6 +594,8 @@ button{border-radius:10px}
 #grpCard>.grp-list{flex:1 1 auto}
 .wide{width:100%;padding:13px 16px;font-size:16px}
 #sureText{margin:0;line-height:1.45;font-size:15.5px;white-space:pre-line;overflow-wrap:anywhere}
+/* Qulflanganda kalkulyatordan boshqa hech narsa ko'rinmaydi; veil — uzoq turgan ilova ochilganda, server javobigacha */
+html.locked body>:not(#calc),html.veil body>:not(#calc):not(#intro){display:none!important}
 #roBar{padding:14px 16px calc(14px + env(safe-area-inset-bottom));text-align:center;color:var(--muted);background:var(--panel);box-shadow:0 -1px 0 var(--line);font-size:15px}
 #composer.ro{display:none!important}
 </style>
@@ -646,12 +648,15 @@ try {
   sessionStorage.removeItem('resume');
   if (r && Math.abs(Date.now() - r.at) < 60000) resumed = r;
 } catch { /* xotira yopiq: oddiy ochilish */ }
+// O'zi qulflanish vaqti (daqiqa, 0 — o'chiq): admin tanlaydi, internet yo'qligida ham ishlashi uchun telefonda ham turadi
+let lockMin = Number(localStorage.getItem('lockMin')) || 0;
+if (resumed && lockMin && Date.now() - (resumed.touch || Date.now()) >= lockMin * 60000) resumed = null; // yangilanayotganda vaqti tugagan
 if (unlocked) { history.replaceState(null, '', '/'); playIntro(); }
 else if (!resumed) Calc.show();
 // Ilova fayllari telefonda saqlanadi: keyingi safar server uxlab yotsa ham darhol ochiladi
 if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 </script>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5.500 13.500H11L10 21l8-11h-5.500z"/></symbol><symbol id="i-calc" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="3.5"/><path d="M8.5 7.500h7M8.500 12h.1M12 12h.1M15.500 12h.1M8.500 16h.1M12 16h.1M15.500 16h.1"/></symbol><symbol id="i-phone" viewBox="0 0 24 24"><path d="M6.5 3.5 9 4l1.3 4-2 1.6a12 12 0 0 0 6 6l1.6-2 4 1.3.6 2.6a2.5 2.5 0 0 1-2.6 3A15.5 15.5 0 0 1 3.5 6a2.5 2.5 0 0 1 3-2.5Z"/></symbol><symbol id="i-hang" viewBox="0 0 24 24"><path d="M3 14.5c5-5 13-5 18 0l-1.7 2.7-3.8-1.1-.2-2.5a12 12 0 0 0-6.6 0l-.2 2.5-3.8 1.1Z"/></symbol><symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="6" width="12.5" height="12" rx="3.5"/><path d="m15.5 10.5 5.5-3v9l-5.5-3"/></symbol><symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 5.5 8 12l6.5 6.5"/></symbol><symbol id="i-clip" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 14.2a4.3 4.3 0 0 0 7 0M9 9.6v.1M15 9.6v.1"/></symbol><symbol id="i-sticker" viewBox="0 0 24 24"><path d="M12.5 20.5H8A4.5 4.5 0 0 1 3.500 16V8A4.500 4.500 0 0 1 8 3.500h8A4.500 4.500 0 0 1 20.500 8v4.500c-5 0-8 3-8 8Zm0 0 8-8"/></symbol><symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/></symbol><symbol id="i-round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="m10.300 9 4.700 3-4.700 3Z"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19.500v-15M5.500 11 12 4.500l6.500 6.500"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.500 7h15M9.500 7V4.500h5V7M6.500 7l1 12.500h9l1-12.500"/></symbol><symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.200"/><circle cx="9" cy="17" r="2.200"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.500"/><path d="M3 19.500c.5-3.500 3-5 6-5s5.500 1.500 6 5M18.500 7v6M15.500 10h6"/></symbol><symbol id="i-flip" viewBox="0 0 24 24"><path d="M4.500 10a8 8 0 0 1 14-2.500M19.500 14a8 8 0 0 1-14 2.500M18.800 3.500v4h-4M5.200 20.500v-4h4"/></symbol><symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol><symbol id="i-play" viewBox="0 0 24 24"><path d="m8.500 5.500 10 6.500-10 6.500Z" fill="currentColor"/></symbol><symbol id="i-image" viewBox="0 0 24 24"><rect x="3.500" y="4.500" width="17" height="15" rx="4"/><circle cx="9" cy="10" r="1.600"/><path d="m5 17.500 5-4 3 2 3-3 4 4"/></symbol></svg>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 3 5.500 13.500H11L10 21l8-11h-5.500z"/></symbol><symbol id="i-calc" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="3.5"/><path d="M8.5 7.500h7M8.500 12h.1M12 12h.1M15.500 12h.1M8.500 16h.1M12 16h.1M15.500 16h.1"/></symbol><symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.500" width="14" height="10" rx="3"/><path d="M8 10.500V8a4 4 0 0 1 8 0v2.500M12 14.500v2"/></symbol><symbol id="i-phone" viewBox="0 0 24 24"><path d="M6.5 3.5 9 4l1.3 4-2 1.6a12 12 0 0 0 6 6l1.6-2 4 1.3.6 2.6a2.5 2.5 0 0 1-2.6 3A15.5 15.5 0 0 1 3.5 6a2.5 2.5 0 0 1 3-2.5Z"/></symbol><symbol id="i-hang" viewBox="0 0 24 24"><path d="M3 14.5c5-5 13-5 18 0l-1.7 2.7-3.8-1.1-.2-2.5a12 12 0 0 0-6.6 0l-.2 2.5-3.8 1.1Z"/></symbol><symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="6" width="12.5" height="12" rx="3.5"/><path d="m15.5 10.5 5.5-3v9l-5.5-3"/></symbol><symbol id="i-back" viewBox="0 0 24 24"><path d="M14.5 5.5 8 12l6.5 6.5"/></symbol><symbol id="i-clip" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 14.2a4.3 4.3 0 0 0 7 0M9 9.6v.1M15 9.6v.1"/></symbol><symbol id="i-sticker" viewBox="0 0 24 24"><path d="M12.5 20.5H8A4.5 4.5 0 0 1 3.500 16V8A4.500 4.500 0 0 1 8 3.500h8A4.500 4.500 0 0 1 20.500 8v4.500c-5 0-8 3-8 8Zm0 0 8-8"/></symbol><symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/></symbol><symbol id="i-round" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.500"/><path d="m10.300 9 4.700 3-4.700 3Z"/></symbol><symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19.500v-15M5.500 11 12 4.500l6.500 6.500"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.500 7h15M9.500 7V4.500h5V7M6.500 7l1 12.500h9l1-12.500"/></symbol><symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.200"/><circle cx="9" cy="17" r="2.200"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.500"/><path d="M3 19.500c.5-3.500 3-5 6-5s5.500 1.500 6 5M18.500 7v6M15.500 10h6"/></symbol><symbol id="i-flip" viewBox="0 0 24 24"><path d="M4.500 10a8 8 0 0 1 14-2.500M19.500 14a8 8 0 0 1-14 2.500M18.800 3.500v4h-4M5.200 20.500v-4h4"/></symbol><symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol><symbol id="i-play" viewBox="0 0 24 24"><path d="m8.500 5.500 10 6.500-10 6.500Z" fill="currentColor"/></symbol><symbol id="i-image" viewBox="0 0 24 24"><rect x="3.500" y="4.500" width="17" height="15" rx="4"/><circle cx="9" cy="10" r="1.600"/><path d="m5 17.500 5-4 3 2 3-3 4 4"/></symbol></svg>
 
 <div id="login">
   <form class="card" id="loginForm">
@@ -692,6 +697,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
         <div id="chatAva"></div>
         <div class="names"><span id="chatTitle"></span><span id="chatStatus"></span></div>
       </div>
+      <button id="lockUserBtn" class="icon-btn" aria-label="Sherik ilovasini yopish" title="Sherik ilovasini yopish" hidden><svg class="ic" aria-hidden="true"><use href="#i-lock"/></svg></button>
       <div id="callBtns">
         <button id="audioCallBtn" class="icon-btn" aria-label="Ovozli qo'ng'iroq" title="Ovozli qo'ng'iroq"><svg class="ic" aria-hidden="true"><use href="#i-phone"/></svg></button>
         <button id="videoCallBtn" class="icon-btn" aria-label="Video qo'ng'iroq" title="Video qo'ng'iroq"><svg class="ic" aria-hidden="true"><use href="#i-video"/></svg></button>
@@ -895,6 +901,11 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
     <div class="swatches" id="bgList"></div>
     <label for="bgDim" id="bgDimLbl">Fonni xiralashtirish</label>
     <input type="range" id="bgDim" min="0" max="85" step="5">
+    <div id="lockBox" hidden>
+      <span class="lbl">🔒 O'zi qulflanish</span>
+      <div class="seg" id="lockSeg"><button data-v="0">O'chiq</button><button data-v="1">1</button><button data-v="5">5</button><button data-v="10">10</button><button data-v="15">15 daq</button></div>
+      <p class="hint" id="lockHint"></p>
+    </div>
     <div id="dbBox" hidden>
       <span class="lbl">🗄 Baza (faqat admin ko'radi)</span>
       <div class="dbbar"><i id="dbFill"></i></div>
@@ -1055,6 +1066,7 @@ function credentials(name) {
   if (tok && localStorage.getItem('name') === name) c.token = tok;
   if (pinMode === 'enter') c.pin = $('pinInput').value.trim();
   if (pinMode === 'new') c.newPin = $('pinInput').value.trim();
+  if (me || resumed) c.openFor = Date.now() - openedAt; // chat shuncha vaqtdan beri ochiq: shu orada admin qulflagan bo'lsa, server aytadi
   return c;
 }
 function setPinMode(mode) {
@@ -1080,6 +1092,7 @@ function rememberLogin(res) {
   isAdmin = !!res.admin;
   tops = res.tops || [];
   mutes = res.mutes || [];
+  setLockMin(res.lockMin);
   setPinMode(null);
 }
 
@@ -1100,6 +1113,7 @@ function login() {
   socket.emit('register', credentials(name), (res) => {
     if (me) return;
     wantLogin = false;
+    if (res.lock) return lockNow('admin');
     if (!res.ok) {
       $('netBar').hidden = true;
       showLoginNeeds(res);
@@ -1119,7 +1133,9 @@ function login() {
     onReady(res);
     renderSidebar();
     loadLibrary(true);
+    activeAt = Date.now();
     if (resumed) afterUpdate(resumed);
+    if (localStorage.getItem('lockNote')) { localStorage.removeItem('lockNote'); notice('🔒 Ilovangizni admin yopgan edi'); }
   });
 }
 $('loginForm').onsubmit = (e) => { e.preventDefault(); login(); };
@@ -1146,16 +1162,139 @@ $('logoutBtn').onclick = async () => {
   localStorage.removeItem('auto');
   localStorage.removeItem('pass');
   localStorage.removeItem('myAvatar');
+  localStorage.removeItem('lockDraft');
   cacheClear().finally(() => location.reload());
 };
+// ---------- Qulflash ----------
+// Chat uch xil yopiladi: o'zi 🔢 tugmani bosadi, admin masofadan yopadi (lock_now) yoki admin tanlagan vaqt davomida
+// ekranga tegilmaydi (lockMin). Har safar avval kalkulyator chatni to'sadi, keyin sahifa qaytadan toza ochiladi.
+const LOCK_CHOICES = [0, 1, 5, 10, 15];
+let locked = false;
+let openedAt = Date.now(); // chat qachon ochilgan (ilova o'zi yangilansa ham asl vaqti saqlanadi)
+let activeAt = Date.now(); // ekranga tegishdan boshqa oxirgi harakat: qo'ng'iroq, yozish, tinglash
+let lastTouch = 0;         // oxirgi marta ekranga tegilgan yoki yozilgan vaqt
+let seenOpen = !document.hidden; // APK chatni kalkulyator orqasida oldindan yuklaydi: hali ko'rinmagan chat qulflanmaydi
+let hiddenAt = 0;
+function setLockMin(min) {
+  lockMin = LOCK_CHOICES.includes(min) ? min : 0;
+  localStorage.setItem('lockMin', lockMin);
+  if ($('setupBox').style.display === 'flex') renderLock();
+}
+function lockNow(by, done) {
+  if (locked) return done?.();
+  locked = true;
+  try { // yozib, yubormagan matni o'sha chatga qaytib kirganda joyida turadi
+    const { chat, text } = me ? keepPlace() : {};
+    if (chat && text?.trim()) localStorage.setItem('lockDraft', JSON.stringify({ me, chat, text }));
+    if (by === 'admin') localStorage.setItem('lockNote', '1');
+  } catch { /* joy yo'q */ }
+  try { sessionStorage.removeItem('resume'); } catch { /* yopiq */ }
+  $('intro')?.remove();
+  document.documentElement.classList.add('locked');
+  document.activeElement?.blur();
+  Calc.show();
+  Calc.onUnlock = () => location.replace('/?u'); // sahifa hali almashmagan bo'lsa ham kalkulyator ishlaydi
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  document.querySelectorAll('audio,video').forEach((m) => m.pause());
+  if (peerName) rawEmit('call_end', { to: peerName });
+  if (call) cleanupCall();
+  finishRec(true);
+  finishVNote(true);
+  me = currentChat = null; // endi kelgan xabar "o'qildi" bo'lmaydi va sahifa serverga qayta kirmaydi
+  ready = wantLogin = false;
+  let gone = false;
+  const go = () => {
+    if (gone) return;
+    gone = true;
+    socket.disconnect();
+    if (window.AndroidApp) AndroidApp.lock(); else location.replace('/');
+  };
+  if (!done) return go();
+  done(go);
+  setTimeout(go, 1500); // server javob bermasa ham
+}
+// Telefonning "orqaga" tugmasi xotirada qolgan eski sahifani qaytarsa, u ham toza ochiladi
+addEventListener('pageshow', (e) => { if (e.persisted && locked) location.reload(); });
+// Admin tugmani bosdi. Javob kalkulyator chiqqandan keyin yuboriladi: admin "yopildi" degan yozuvni shunda ko'radi
+socket.on('lock_now', ({ id } = {}) => {
+  const answer = (go) => rawEmit('lock_done', { id }, () => go?.());
+  if ($('calc') || !seenOpen) return answer();
+  lockNow('admin', answer);
+});
+socket.on('auto_lock', ({ min } = {}) => setLockMin(min));
+socket.on('lock_late', ({ name } = {}) => notice(`🔒 ${name}: ilova endi yopildi`));
+function lockTick() {
+  if (locked || $('calc')) return;
+  const now = Date.now(), min = 60000;
+  if (!seenOpen) { if (document.hidden) { openedAt = activeAt = now; return; } seenOpen = true; openedAt = activeAt = now; }
+  if (!lockMin) return;
+  const touched = Math.max(lastTouch, openedAt);
+  const playing = [...document.querySelectorAll('audio,video')].some((m) => !m.paused && !m.ended && !m.muted && !m.loop);
+  if (pc || call || incoming || playing || ((recState || vctx) && now - touched < 10 * min)) { activeAt = now; return; }
+  let limit = lockMin * min;
+  if (filePicking || (!me && wantLogin)) limit = Math.max(limit, 5 * min); // galereyada rasm tanlayapti yoki server uyg'onishini kutyapti
+  const uploading = zipSending || ($('busy').style.display === 'block' && !$('busy').textContent.includes('Ilovani yopsangiz'));
+  if (uploading) limit += 10 * min;
+  if (now - Math.max(touched, activeAt) >= limit) lockNow('auto');
+}
+setInterval(lockTick, 1000);
+// Orqa fonda telefon sahifani to'xtatib qo'yadi, shuning uchun vaqt ekranga qaytgan zahoti ham tekshiriladi.
+// Bu ish 'visibilitychange' ning boshqa ishlaridan oldin turadi: qulflanayotgan chat xabarlari "o'qildi" bo'lib qolmasin.
+document.addEventListener('visibilitychange', (e) => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  lockTick();
+  if (locked) return e.stopImmediatePropagation();
+  if (hiddenAt && Date.now() - hiddenAt > 30000 && me && !call && !filePicking && !$('calc')) askLocked();
+});
+// Uzoq uxlagan telefon: admin shu orada yopgan bo'lishi mumkin. Server javob berguncha (2 soniyagacha) chat ko'rsatilmaydi
+function askLocked() {
+  document.documentElement.classList.add('veil');
+  veilTimer = setTimeout(unveil, 2000);
+  if (socket.connected && ready) rawEmit('lock_check', { openFor: Date.now() - openedAt }, (r) => { if (r?.lock) lockNow('admin'); unveil(); });
+}
+let veilTimer = null;
+function unveil() { clearTimeout(veilTimer); document.documentElement.classList.remove('veil'); }
+// Admin: sherik ilovasini yopish
+$('lockUserBtn').onclick = async () => {
+  const c = chatOf(currentChat);
+  if (!isAdmin || c?.type !== 'direct') return;
+  const name = chatTitle(c);
+  if (!(await askSure(`${name} ilovasi yopilsinmi?`, "Uning telefonida chat o'rniga kalkulyator ochiladi. Qo'ng'iroq yoki yozib olish ketayotgan bo'lsa, u ham to'xtaydi. Qayta kirishi mumkin.", '🔒 Yopish', false))) return;
+  if (!ready) return alert("Internet aloqasi yo'q. Biroz kutib, qayta urining.");
+  showBusy('Yopilmoqda...');
+  const res = await emitAsync('lock_user', { name });
+  hideBusy();
+  if (!res?.ok) return alert(res?.error || "Bo'lmadi");
+  if (res.open && res.done === res.open) return notice(`🔒 ${name}: ilova yopildi, kalkulyator ochildi`);
+  alert(res.open ? `${name} telefoni hozir javob bermayapti (ekrani o'chiq yoki interneti yo'q). Aloqa tiklanishi bilan ilova o'zi yopiladi.`
+    : `${name} hozir ilovada emas. Telefoni internetsiz qolgan bo'lsa, ulanishi bilan ilova o'zi yopiladi.`);
+};
+// Sozlamalar: vaqtni admin tanlaydi, hammaga tegishli
+function renderLock() {
+  $('lockBox').hidden = !isAdmin && !lockMin;
+  $('lockSeg').hidden = !isAdmin;
+  $('lockHint').textContent = !lockMin ? "Vaqt tanlansa, ekranga shuncha daqiqa tegilmaganda ilova o'zi kalkulyatorga o'tadi. Hammada ishlaydi."
+    : `Ekranga ${lockMin} daqiqa tegilmasa, ilova o'zi kalkulyatorga o'tadi${isAdmin ? '. Hammada ishlaydi' : ' (vaqtni admin tanlagan)'}. Qo'ng'iroq, video va ovoz paytida kutadi.`;
+  for (const b of $('lockSeg').children) {
+    b.classList.toggle('on', Number(b.dataset.v) === lockMin);
+    b.onclick = async () => {
+      if (!ready) return alert("Internet aloqasi yo'q. Biroz kutib, qayta urining.");
+      const res = await emitAsync('set_auto_lock', { min: Number(b.dataset.v) });
+      if (!res?.ok) alert(res?.error || "Bo'lmadi");
+    };
+  }
+}
+
 function enterChat() {
+  openedAt = resumed?.opened || Date.now();
+  activeAt = resumed?.touch || Date.now();
   Calc.hide();
   if (localStorage.getItem('auto') && $('nameInput').value) login(); // avval kirgan bo'lsa, o'zi kiradi
 }
 Calc.onUnlock = () => { playIntro(); enterChat(); };
 if (unlocked || resumed) enterChat();
 // Suhbatni yopib, kalkulyatorga qaytadi
-$('lockBtn').onclick = () => { if (window.AndroidApp) AndroidApp.lock(); else location.replace('/'); };
+$('lockBtn').onclick = () => { if (window.AndroidApp) AndroidApp.lock(); else lockNow(); };
 
 let wantedSet = null; // yuklab bo'lgach ochiladigan to'plam
 function loadLibrary(pull = false) {
@@ -1602,8 +1741,10 @@ function openChat(id, focusId = null, then) {
   const c = chatOf(id);
   $('composer').style.display = 'flex';
   $('callBtns').style.display = c.type === 'direct' ? 'flex' : 'none';
+  $('lockUserBtn').hidden = !isAdmin || c.type !== 'direct';
   if (isPhone() && !history.state?.chat) history.pushState({ chat: true }, ''); // telefonning "orqaga" tugmasi suhbatni yopadi
   $('app').classList.add('chatopen');
+  takeLockDraft(id);
   closePanels();
   loadChatBg(c);
   renderPinBar();
@@ -1620,6 +1761,15 @@ function openChat(id, focusId = null, then) {
     then?.();
   });
   renderSidebar();
+}
+// Qulflanganda yozib yubormay qolgan matn o'z chatiga qaytadi
+function takeLockDraft(id) {
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem('lockDraft')); } catch { /* yo'q */ }
+  if (!d || d.me !== me || d.chat !== id || $('input').value) return;
+  localStorage.removeItem('lockDraft');
+  $('input').value = d.text;
+  autoGrow();
 }
 function leaveChat() {
   if (recState) finishRec(true);
@@ -5722,7 +5872,7 @@ document.addEventListener('visibilitychange', () => {
     .then((list) => (list || []).forEach((n) => n.close())).catch(() => {});
 });
 
-const openSetup = () => { renderSetup(); renderMyAva(); renderDbUsage(); renderNotif(); $('setupBox').style.display = 'flex'; };
+const openSetup = () => { renderSetup(); renderMyAva(); renderLock(); renderDbUsage(); renderNotif(); $('setupBox').style.display = 'flex'; };
 $('setupBtn').onclick = $('bgBtn').onclick = openSetup;
 $('setupClose').onclick = () => { $('setupBox').style.display = 'none'; };
 $('setupBox').onclick = (e) => { if (e.target === $('setupBox')) $('setupBox').style.display = 'none'; };
@@ -5877,6 +6027,8 @@ socket.on('connect', () => {
   // Gaplashayotganda internet uzilib qaytsa, qo'ng'iroq davom etadi (jiringlayotgan bo'lsa — tugaydi)
   if (call && !pc) cleanupCall();
   socket.emit('register', credentials(me), (res) => {
+    if (res.lock) return lockNow('admin');
+    unveil();
     if (!res.ok) { // parol o'zgargan yoki PIN bekor qilingan
       me = null;
       $('netBar').hidden = true;
@@ -5925,7 +6077,6 @@ const PAGE_VER = document.querySelector('meta[name=app-ver]').content;
 let newVer = null;     // serverdagi yangi versiya
 let gotVer = null;     // telefonga yuklab olingan versiya
 let updBusy = false, updNext = 0, updTries = 0;
-let lastTouch = 0;     // oxirgi marta ekranga tegilgan yoki yozilgan vaqt
 let filePicking = false; // rasm yoki fayl tanlash oynasi ochiq
 let formTouched = false; // oynadagi maydonga yozilgan, hali saqlanmagan
 function checkVersion(v) {
@@ -5950,7 +6101,7 @@ document.addEventListener('input', (e) => { if (e.target.closest?.('.sheet,#logi
 function updBlocked() {
   const idle = Date.now() - lastTouch, sec = 1000;
   const shown = (id) => getComputedStyle($(id)).display !== 'none';
-  if (document.hidden || !socket.connected || idle < 2 * sec) return true;
+  if (locked || document.hidden || !socket.connected || idle < 2 * sec) return true;
   if (filePicking || $('intro') || document.fullscreenElement) return true;
   const calc = $('calc');
   if (calc) return calc.querySelector('.ex').textContent !== '0' || calc.querySelector('.tag').textContent.includes('M'); // hisob yozilgan
@@ -5998,7 +6149,7 @@ function reloadToNew() {
   if (Date.now() - (tried[gotVer] || 0) < 600000) { updNext = Date.now() + 60000; return; }
   try {
     sessionStorage.setItem('updTried', JSON.stringify({ ...tried, [gotVer]: Date.now() }));
-    if (!$('calc')) sessionStorage.setItem('resume', JSON.stringify({ at: Date.now(), ...(me ? keepPlace() : {}) }));
+    if (!$('calc')) sessionStorage.setItem('resume', JSON.stringify({ at: Date.now(), opened: openedAt, touch: Math.max(lastTouch, activeAt), ...(me ? keepPlace() : {}) }));
   } catch { newVer = null; return; } // belgi qo'yib bo'lmasa, odam chatdan chiqib qolmasin
   location.reload();
 }

@@ -466,6 +466,15 @@ const STICKER_RE = /^data:(image\/(png|webp|gif|jpeg)|application\/x-tgsticker|v
 const MAX_SET_STICKERS = 120; // bitta to'plamda (Telegram'dagi kabi)
 const SET_FULL = `Bitta to'plamga ${MAX_SET_STICKERS} tagacha stiker sig'adi`;
 
+// O'zi qulflanish: necha daqiqa tegilmasa, hammada kalkulyator ochiladi (0 — o'chiq). Admin tanlaydi.
+const LOCK_CHOICES = [0, 1, 5, 10, 15];
+let conf = { lockMin: 0 };
+// Admin birovning ilovasini yopganda qaysi telefonlar "yopildim" deganini kutadi: id -> { wait: Set(socket.id), finish }
+const lockAsks = new Map();
+const LOCK_WAIT_MS = Number(process.env.LOCK_WAIT_MS) || 6000;
+// Telefonda chat openFor ms dan beri ochiq va admin shu orada yopgan bo'lsa — hali yopilmagan
+const mustLock = (u, openFor) => !!u?.lockAt && Number(openFor) > Date.now() - u.lockAt;
+
 // Stiker to'plamlari: stikerni bosganda butun to'plam ko'rinishi uchun (oxirgi ishlatilganidan 30 kun saqlanadi)
 const PACKS_FILE = DATA_FILE.replace(/\.json$/, '') + '-packs.json';
 const packStore = new Map(); // id -> { id, name, stickers, owner, sig, at }
@@ -543,6 +552,7 @@ function snapshot() {
   r.set('gone', { obj: [...gone] });
   r.set('goneChats', { obj: [...goneChats].map(([id, g]) => [id, g.at, g.clean]) });
   r.set('push', { obj: pushState });
+  r.set('conf', { obj: conf });
   for (const j of zipJobs.values()) r.set('zj:' + j.id, { obj: j });
   return r;
 }
@@ -584,6 +594,7 @@ async function load() {
     else if (k === 'kept' && v && typeof v === 'object') { keptFiles = v.files || {}; sentStickers = v.sent || {}; }
     else if (k === 'gone' && Array.isArray(v)) for (const [id, at] of v) gone.set(id, at);
     else if (k === 'goneChats' && Array.isArray(v)) for (const [id, at, clean] of v) goneChats.set(id, { at, clean: !!clean });
+    else if (k === 'conf' && v && typeof v === 'object') conf = { lockMin: LOCK_CHOICES.includes(v.lockMin) ? v.lockMin : 0 };
     else if (k === 'push' && v && typeof v === 'object') pushState = { pub: v.pub || null, priv: v.priv || null, subs: v.subs || {} };
   }
   for (const m of msgs.sort((a, b) => a.time - b.time)) chats.get(m.chatId)?.messages.push(m);
@@ -1192,6 +1203,11 @@ io.on('connection', (socket) => {
       issued = issueToken(u);
     }
     if (issued) myToken = tokenHash(issued);
+    // Aloqasi yo'q paytda admin yopgan: chat ko'rsatilmaydi, telefon kalkulyatorga o'tadi
+    if (mustLock(u, data?.openFor)) {
+      emitTo([u.lockBy], 'lock_late', { name });
+      return ack({ ok: false, lock: true, ...(issued ? { token: issued } : {}) });
+    }
     if (me && me !== name) devices.get(me)?.delete(socket.id);
     u.lastSeen = Date.now();
     if (u.avatar === undefined) u.avatar = null;
@@ -1212,6 +1228,7 @@ io.on('connection', (socket) => {
       fileKey: FILE_KEY,
       videoUrl: videoFor(name),
       appVersion: APP_VERSION,
+      lockMin: conf.lockMin,
     });
   });
 
@@ -1255,6 +1272,48 @@ io.on('connection', (socket) => {
     pinFails.delete(name);
     scheduleSave();
     kickDevices(name, name === me ? socket.id : null, 'pin_reset');
+    ack({ ok: true });
+  });
+
+  // Admin sherikning ilovasini yopadi: hamma ochiq telefonida kalkulyator chiqadi.
+  // Hozir ulanmagan telefon keyin ulanganda yopiladi (lockAt, register va lock_check).
+  socket.on('lock_user', ({ name } = {}, ack = () => {}) => {
+    const u = users.get(name);
+    if (!me || !ADMINS.includes(me) || !u || name === me) return ack({ ok: false, error: "Ruxsat yo'q" });
+    u.lockAt = Date.now();
+    u.lockBy = me;
+    scheduleSave();
+    const ids = socketsOf(name);
+    if (!ids.length) return ack({ ok: true, open: 0, done: 0 });
+    const id = crypto.randomBytes(6).toString('hex'), wait = new Set(ids);
+    const finish = () => {
+      if (!lockAsks.delete(id)) return;
+      clearTimeout(timer);
+      ack({ ok: true, open: ids.length, done: ids.length - wait.size });
+    };
+    const timer = setTimeout(finish, LOCK_WAIT_MS);
+    lockAsks.set(id, { wait, finish });
+    io.to(ids).emit('lock_now', { id });
+  });
+  socket.on('lock_done', ({ id } = {}, ack = () => {}) => {
+    ack({ ok: true });
+    const ask = lockAsks.get(id);
+    if (ask) { if (ask.wait.delete(socket.id) && !ask.wait.size) ask.finish(); }
+    else if (me) emitTo([users.get(me)?.lockBy], 'lock_late', { name: me }); // kechikib yopildi: admin kutib o'tirmagan edi
+  });
+  // Uxlab qolgan telefon ekranga qaytdi: shu orada yopilganmi
+  socket.on('lock_check', ({ openFor } = {}, ack = () => {}) => {
+    const lock = !!me && mustLock(users.get(me), openFor);
+    if (lock) emitTo([users.get(me).lockBy], 'lock_late', { name: me });
+    ack({ lock });
+  });
+  // Faqat admin: necha daqiqa tegilmasa qulflanadi
+  socket.on('set_auto_lock', ({ min } = {}, ack = () => {}) => {
+    if (!me || !ADMINS.includes(me)) return ack({ ok: false, error: "Ruxsat yo'q" });
+    if (!LOCK_CHOICES.includes(min)) return ack({ ok: false, error: "Noto'g'ri vaqt" });
+    conf.lockMin = min;
+    scheduleSave();
+    emitTo([...devices.keys()], 'auto_lock', { min });
     ack({ ok: true });
   });
 

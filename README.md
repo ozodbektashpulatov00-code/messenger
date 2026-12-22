@@ -110,6 +110,12 @@ Neon'ni ulash:
 - `public/sw.js` (Service Worker): ilova fayllari telefonda saqlanadi, shuning uchun Render bepul tarifida server uxlab yotganda ham kalkulyator darhol ochiladi. Yangi versiya ochiq turgan ilovaga o'zi keladi: server har ulanishda versiyani aytadi, sahifa eskiroq bo'lsa, yangisini yuklab, odam hech narsa qilmayotgan lahzada o'zi qayta ochiladi (`updBlocked` — qo'ng'iroq, yozib olish, yuklash va yozish paytida kutadi; ochiq chat va yozilgan matn saqlanadi, qulflangan kalkulyator qulfligicha qoladi). Ilova fayllari ro'yxati o'zgarsa, `CACHE` nomini oshiring (`public/sw.js`).
 - Server javoblari gzip bilan siqiladi (`compression`).
 
+## Qulflash (chatdan kalkulyatorga qaytarish)
+- **Admin tugmasi:** `ADMINS` ro'yxatidagi odam shaxsiy chat tepasidagi 🔒 ni bosib, sherigining ilovasini yopadi (`lock_user`, ruxsatni server tekshiradi). Sherikning hamma ochiq telefonida darhol kalkulyator chiqadi, qo'ng'iroq va yozib olish to'xtaydi. Telefon kalkulyator chiqqanini aytgandan keyingina adminga "yopildi" deb yoziladi. Javob bermagan telefon (ekrani o'chiq, interneti yo'q) aloqa tiklanganda yopiladi: server yopilgan vaqtni saqlaydi (`u.lockAt`), telefon esa chat qancha vaqtdan beri ochiqligini aytadi (`openFor`; soatlar solishtirilmaydi). Yopilgandan keyin qayta kirgan odam yana chiqarib yuborilmaydi.
+- **O'zi qulflanish:** admin Sozlamalarda vaqtni tanlaydi (o'chiq, 1, 5, 10, 15 daqiqa), hammaga tegishli (`set_auto_lock`, `conf` yozuvi, dastlab o'chiq). Shuncha vaqt ekranga tegilmasa, kalkulyator chiqadi. Vaqt telefonning o'zida sanaladi, internet kerak emas; orqa fonda o'tgan vaqt ham hisob. Qo'ng'iroq, ovozli ijro va yozib olish harakat hisoblanadi; stiker yuklanayotganda ko'pi bilan yana 10 daqiqa, rasm tanlayotganda va server uyg'onayotganda kamida 5 daqiqa kutiladi.
+- Qulflanganda (`lockNow`) avval kalkulyator hammasini to'sadi, keyin sahifa toza ochiladi: "orqaga" tugmasi chatni qaytarmaydi, ilova yangilanishi ham qulflangan chatni ochmaydi. Yozib yuborilmagan matn telefonda qoladi (`lockDraft`) va o'sha chatga kirganda qaytadi.
+- 30 soniyadan uzoq orqada turgan ilova ekranga qaytganda, server javobigacha (ko'pi bilan 2 soniya) chat ko'rsatilmaydi (`askLocked`).
+
 ## Stiker kutubxonasi
 `library/library.json`:
 ```json
@@ -136,6 +142,8 @@ Klient → server: `register` (`name`, `password`, `pin` yoki `newPin`, `token`,
 
 Klient → server (yangi): `history` (`{ chatId, limit, before | from | after | fromTime }`, javobda `more`, `newer`), `chat_pref` (`chatId`, `top`, `mute`), `delete_messages` (`chatId`, `ids`, `forAll`), `clear_chat` (`chatId`, `forAll`), `push_key`, `push_sub` (`sub`), `push_unsub` (`endpoint`), `logout`, `change_pin`, `reset_pin` (faqat ADMINS), `pin_message` (`msgId: null` — olib tashlash), `typing`, `delete_message`, `react`, `search`, `set_avatar`, `set_chat_bg`, `get_chat_bg`, `set_chat_avatar`, `call_resume`, `wp_add` (`chatId`, `image`), `wp_delete` (`chatId`, `id`).
 
+Qulflash: klient → server `lock_user` (`name`, faqat ADMINS), `lock_done` (`id`), `lock_check` (`openFor`), `set_auto_lock` (`min`, faqat ADMINS); server → klient `lock_now` (`id`), `lock_late` (`name`), `auto_lock` (`min`). `register` da `openFor` yuboriladi, javobida `lock` va `lockMin` keladi.
+
 Server → klient: `chat_prefs` (`tops`, `mutes`), `chat_cleared` (`chatId`, `at`, `all`, `by`), `users`, `chat_added`, `message`, `message_edited`, `message_deleted`, `message_reacted`, `typing`, `chat_bg`, `messages_read`, `library_changed`, `call_incoming`, `call_accepted`, `call_rejected`, `call_ended` (`reason`: `timeout`, `lost`), `call_signal`, `call_peer_lost`, `call_peer_back`, `chat_avatar`, `chat_wp` (`chatId`, `wp` — rasm id'lari tartib bilan), `message_pinned`, `session_ended` (`reason`: `pin_changed`, `pin_reset`).
 
 `register` javobi: `needPassword`, `needPin` yoki `setPin` (qaysi maydon kerak), muvaffaqiyatda `token` (yangi kalit) va `admin`.
@@ -158,7 +166,7 @@ Server → klient: `chat_prefs` (`tops`, `mutes`), `chat_cleared` (`chatId`, `at
 | DATABASE_URL | PostgreSQL ulanish satri (Neon). Bo'sh bo'lsa, `data.json` fayliga yoziladi |
 | DATABASE_URL_2, DATABASE_URL_3, ... (yoki DATABASE_URLS) | Qo'shimcha bepul bazalar: asosiy baza to'la boshlasa, yangi fayllar shularga yoziladi |
 | DB_LIMIT_MB | Har bir bazaning hajmi (MB), odatda 1024 |
-| ADMINS | Boshqalarning PIN kodini bekor qila oladiganlar (vergul bilan ismlar) |
+| ADMINS | Boshqalarning PIN kodini bekor qila oladigan, ilovasini yopa oladigan va qulflanish vaqtini tanlaydiganlar (vergul bilan ismlar) |
 | VIDEO_URL | "🔞 Videolar" tugmasi ochadigan havola (https). Bo'sh bo'lsa tugma chiqmaydi. Android Chrome'da telefonning o'z brauzeri (Mi Browser, Samsung Internet va boshqalar) taklif qilinadi, u bo'lmasa sayt Chrome'da ochiladi; APK telefonda tanlangan asosiy brauzerni ochadi |
 | VIDEO_USERS | Ixtiyoriy: tugma kimlarga ko'rinadi (vergul bilan ismlar). Bo'sh bo'lsa — hammaga |
 | CF_TURN_KEY_ID, CF_TURN_API_TOKEN | Cloudflare TURN (qo'ng'iroq mobil internetda ulanishi uchun) |
