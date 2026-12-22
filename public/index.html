@@ -259,7 +259,11 @@ input:not([type=range]):focus{border-color:var(--accent)}
 .controls{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
 #vnBox video{width:min(320px,80vw);aspect-ratio:1;border-radius:50%;object-fit:cover;background:#000;transform:scaleX(-1);box-shadow:0 0 0 5px var(--accent)}
 .vn-wrap{position:relative}
-#vnLight{position:absolute;right:2%;bottom:2%;width:44px;height:44px;padding:0;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(40,30,52,.9);color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+#vnBox video.back{transform:none}
+#vnLight,#vnFlip{position:absolute;right:2%;bottom:2%;width:44px;height:44px;padding:0;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(40,30,52,.9);color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+#vnFlip{right:auto;left:2%}
+#vnFlip[hidden]{display:none}
+#vnFlip:disabled{opacity:.55}
 #vnLight[aria-pressed=true]{background:#ffd23f;color:#2b2000}
 #vnLight[aria-pressed=true] .ic{fill:currentColor}
 /* Yoritish: ekran oppoq bo'lib, yuzga yorug'lik beradi */
@@ -267,6 +271,8 @@ input:not([type=range]):focus{border-color:var(--accent)}
 #vnBox.light video{width:min(300px,62vw);box-shadow:none}
 #vnBox.light #vnCancel{background:#e9e6ee;color:#1c1724}
 #vnTimer{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+#vnMsg{font-size:14px;text-align:center}
+#vnMsg:empty{display:none}
 #incoming{z-index:31}
 #incoming .ava,.call-ava{width:112px;height:112px;border-radius:38px;font-size:46px}
 #incomingText{margin:0;text-align:center;font-size:20px;font-weight:600}
@@ -932,9 +938,11 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
 <div id="vnBox">
   <div class="vn-wrap">
     <video id="vnPreview" autoplay muted playsinline></video>
+    <button id="vnFlip" aria-label="Kamerani almashtirish" title="Kamerani almashtirish" hidden><svg class="ic" aria-hidden="true"><use href="#i-flip"/></svg></button>
     <button id="vnLight" aria-label="Ekran bilan yoritish" title="Ekran bilan yoritish" aria-pressed="false"><svg class="ic" aria-hidden="true"><use href="#i-bolt"/></svg></button>
   </div>
   <div id="vnTimer">0:00</div>
+  <div id="vnMsg" role="status"></div>
   <div class="controls">
     <button id="vnCancel" class="gray">Bekor qilish</button>
     <button id="vnSend">Yuborish</button>
@@ -4805,54 +4813,147 @@ $('vnLight').onclick = () => setVnLight(!$('vnBox').classList.contains('light'))
 function pickVideoMime() {
   return pickMime(['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4']);
 }
+const VN_SIDE = 480;
+const vnCam = (pick) => ({ width: { ideal: VN_SIDE }, height: { ideal: VN_SIDE }, ...pick });
+// Ko'rinish: old kamera ko'zgudek, orqa kamera o'z holicha (yozuvning o'zi hech qachon teskari emas)
+function showVnCam(c, track, facing) {
+  const set = track.getSettings();
+  c.camId = set.deviceId;
+  c.facing = set.facingMode || facing;
+  $('vnPreview').srcObject = new MediaStream([track]);
+  $('vnPreview').classList.toggle('back', c.facing === 'environment');
+}
+// Yozuvchi (MediaRecorder) kamera almashsa to'xtab qoladi. Shuning uchun kamera kadrlari canvas'ga chiziladi va
+// canvas yoziladi: kamera almashganda ham yozuv ham, ovoz ham uzilmaydi. Almashish payti oxirgi kadr turadi.
+function drawVNote(c, started) { // started: birinchi tasvir chizildi
+  const v = $('vnPreview'), ctx = c.canvas.getContext('2d', { alpha: false });
+  let last = 0;
+  const draw = (now) => {
+    if (vctx !== c) return;
+    requestAnimationFrame(draw);
+    if (now - last < 28) return; // sekundiga 30 kadr yetadi
+    last = now;
+    // O'chgan kamera videosi qora bo'lib chiqadi: yangisi ochilguncha oxirgi kadr qayta chiziladi
+    const live = c.stream.getVideoTracks()[0]?.readyState === 'live' && v.readyState >= 2;
+    const s = live ? Math.min(v.videoWidth, v.videoHeight) : 0;
+    if (!s) return ctx.drawImage(c.canvas, 0, 0);
+    ctx.drawImage(v, (v.videoWidth - s) / 2, (v.videoHeight - s) / 2, s, s, 0, 0, VN_SIDE, VN_SIDE);
+    if (started) {
+      ctx.getImageData(0, 0, 1, 1); // tasvir canvas'ga chindan tushguncha kutadi (sekin telefonda boshi qora bo'lmasin)
+      started();
+      started = null;
+    }
+  };
+  requestAnimationFrame(draw);
+}
+function closeVNote(c) {
+  if (vctx === c) vctx = null;
+  clearInterval(vtimer);
+  for (const st of [c.stream, c.out]) st?.getTracks().forEach((t) => t.stop());
+  setVnLight(false);
+  keepAwake(false);
+  $('vnBox').style.display = 'none';
+  $('vnPreview').srcObject = null;
+}
 async function startVNote() {
   if (!currentChat || vctx) return;
   let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: true,
-      video: { width: 480, height: 480, facingMode: 'user' },
-    });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: vnCam({ facingMode: 'user' }) });
   } catch { return alert("Kamera va mikrofon ruxsati kerak (sayt HTTPS bo'lishi kerak)"); }
-  const replyTo = takeReply();
-  const chunks = [];
-  const rec = new MediaRecorder(stream, { mimeType: pickVideoMime(), videoBitsPerSecond: 600000 });
-  vctx = { rec, stream, chunks, start: Date.now(), chatId: currentChat, replyTo, cancelled: false };
-  rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-  rec.onstop = () => {
-    const c = vctx;
-    vctx = null;
-    clearInterval(vtimer);
-    c.stream.getTracks().forEach((t) => t.stop());
-    setVnLight(false);
-    keepAwake(false);
-    $('vnBox').style.display = 'none';
-    $('vnPreview').srcObject = null;
-    if (c.cancelled) return;
-    const blob = new Blob(c.chunks, { type: (rec.mimeType || 'video/webm').split(';')[0] });
-    const duration = (Date.now() - c.start) / 1000;
-    if (blob.size < 1000) return;
-    const reader = new FileReader();
-    reader.onload = () => sendTo(c.chatId, { kind: 'vnote', video: reader.result, duration }, c.replyTo);
-    reader.readAsDataURL(blob);
-  };
-  $('vnPreview').srcObject = stream;
+  if (vctx || !currentChat) return stream.getTracks().forEach((t) => t.stop());
+  const c = vctx = { rec: null, stream, out: null, canvas: null, chunks: [], start: 0, chatId: currentChat, replyTo: takeReply(), cancelled: false, flipping: false };
+  $('vnFlip').hidden = true;
+  $('vnFlip').disabled = false;
+  $('vnMsg').textContent = '';
+  $('vnTimer').textContent = fmtDur(0);
+  showVnCam(c, stream.getVideoTracks()[0], 'user');
   $('vnBox').style.display = 'flex';
   keepAwake(true); // yozish paytida ekran o'chib qolmasin
-  rec.start();
-  const tick = () => {
-    const sec = (Date.now() - vctx.start) / 1000;
+  try {
+    // Bitta kamerali qurilmada tugma yo'q va kamera to'g'ridan-to'g'ri yoziladi
+    const cams = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter((d) => d.kind === 'videoinput');
+    if (cams.length > 1 && HTMLCanvasElement.prototype.captureStream) {
+      c.canvas = document.createElement('canvas');
+      c.canvas.width = c.canvas.height = VN_SIDE;
+      // Video qora kadr bilan boshlanmasin: birinchi tasvir kutiladi
+      await new Promise((ok) => { drawVNote(c, ok); setTimeout(ok, 2000); });
+      if (vctx !== c) return; // kutayotganda bekor qilindi
+      c.out = c.canvas.captureStream(30);
+      c.out.addTrack(stream.getAudioTracks()[0]);
+      $('vnFlip').hidden = false;
+    }
+    if (vctx !== c) return;
+    const mimeType = pickVideoMime();
+    c.rec = new MediaRecorder(c.out || stream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: 600000 });
+    c.rec.ondataavailable = (e) => e.data.size && c.chunks.push(e.data);
+    c.rec.onstop = () => {
+      const duration = (Date.now() - c.start) / 1000;
+      closeVNote(c);
+      if (c.cancelled) return;
+      const blob = new Blob(c.chunks, { type: (c.rec.mimeType || 'video/webm').split(';')[0] });
+      if (blob.size < 1000) return;
+      const reader = new FileReader();
+      reader.onload = () => sendTo(c.chatId, { kind: 'vnote', video: reader.result, duration }, c.replyTo);
+      reader.readAsDataURL(blob);
+    };
+    c.rec.start();
+  } catch {
+    closeVNote(c);
+    return alert("Video xabarni yozib bo'lmadi");
+  }
+  c.start = Date.now();
+  vtimer = setInterval(() => {
+    const sec = (Date.now() - c.start) / 1000;
     $('vnTimer').textContent = fmtDur(sec);
     if (sec >= MAX_VNOTE_SEC) finishVNote(false);
-  };
-  tick();
-  vtimer = setInterval(tick, 250);
+  }, 250);
 }
 function finishVNote(cancel) {
-  if (!vctx || vctx.rec.state !== 'recording') return;
-  vctx.cancelled = cancel;
-  vctx.rec.stop();
+  const c = vctx;
+  if (!c) return;
+  if (!c.rec) { if (cancel) closeVNote(c); return; } // kamera hali ochilmoqda
+  if (c.rec.state !== 'recording') return;
+  c.cancelled = cancel;
+  c.rec.stop();
 }
+// Old va orqa kamera: yozuv davom etaveradi
+async function openVnCam(video) {
+  const get = async () => (await navigator.mediaDevices.getUserMedia({ video: vnCam(video) })).getVideoTracks()[0];
+  try { return await get(); }
+  catch (err) {
+    if (err.name !== 'NotReadableError' && err.name !== 'AbortError') return null;
+    await new Promise((ok) => setTimeout(ok, 300)); // avvalgi kamera hali bo'shamagan bo'lishi mumkin
+    return get().catch(() => null);
+  }
+}
+async function flipVNote() {
+  const c = vctx;
+  if (!c?.canvas || c.flipping || c.rec?.state !== 'recording') return;
+  c.flipping = true;
+  $('vnFlip').disabled = true;
+  $('vnMsg').textContent = '';
+  const oldId = c.camId, oldFacing = c.facing, want = oldFacing === 'environment' ? 'user' : 'environment';
+  const other = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).find((d) => d.kind === 'videoinput' && d.deviceId && d.deviceId !== oldId);
+  for (const t of c.stream.getVideoTracks()) { t.stop(); c.stream.removeTrack(t); } // ko'p telefonlar ikki kamerani birga ochmaydi
+  const tries = [[{ facingMode: { exact: want } }, want], other && [{ deviceId: { exact: other.deviceId } }, want], [oldId ? { deviceId: { exact: oldId } } : { facingMode: oldFacing }, oldFacing]];
+  let track = null;
+  for (const [video, facing] of tries.filter(Boolean)) {
+    if (vctx !== c) return; // almashayotganda yuborildi yoki bekor qilindi
+    track = await openVnCam(video);
+    if (!track) continue;
+    if (vctx !== c) return track.stop();
+    c.stream.addTrack(track);
+    showVnCam(c, track, facing);
+    break;
+  }
+  if (vctx !== c) return;
+  if (!track) $('vnMsg').textContent = 'Kamera ochilmadi. Belgini yana bosing';
+  else if (oldId && c.camId === oldId) $('vnMsg').textContent = "Ikkinchi kamera ochilmadi";
+  c.flipping = false;
+  $('vnFlip').disabled = false;
+}
+$('vnFlip').onclick = flipVNote;
 $('vnBtn').onclick = startVNote;
 $('vnSend').onclick = () => finishVNote(false);
 $('vnCancel').onclick = () => finishVNote(true);
