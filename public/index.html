@@ -598,6 +598,7 @@ button{border-radius:10px}
 .wide{width:100%;padding:13px 16px;font-size:16px}
 #sureText{margin:0;line-height:1.45;font-size:15.5px;white-space:pre-line;overflow-wrap:anywhere}
 /* Qulflanganda kalkulyatordan boshqa hech narsa ko'rinmaydi; veil — uzoq turgan ilova ochilganda, server javobigacha */
+#lockSeg{margin:8px 0}
 html.locked body>:not(#calc),html.veil body>:not(#calc):not(#intro){display:none!important}
 #roBar{padding:14px 16px calc(14px + env(safe-area-inset-bottom));text-align:center;color:var(--muted);background:var(--panel);box-shadow:0 -1px 0 var(--line);font-size:15px}
 #composer.ro{display:none!important}
@@ -906,8 +907,8 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
     <label for="bgDim" id="bgDimLbl">Fonni xiralashtirish</label>
     <input type="range" id="bgDim" min="0" max="85" step="5">
     <div id="lockBox" hidden>
-      <span class="lbl">🔒 O'zi qulflanish</span>
-      <div class="seg" id="lockSeg"><button data-v="0">O'chiq</button><button data-v="1">1</button><button data-v="5">5</button><button data-v="10">10</button><button data-v="15">15 daq</button></div>
+      <span class="lbl">🔒 O'zi qulflanish (daqiqa)</span>
+      <div class="seg" id="lockSeg"><button data-v="0">O'chiq</button><button data-v="1">1</button><button data-v="5">5</button><button data-v="10">10</button><button data-v="15">15</button></div>
       <p class="hint" id="lockHint"></p>
     </div>
     <div id="dbBox" hidden>
