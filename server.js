@@ -787,13 +787,10 @@ const recipientsOf = (c) => [...c.members];
 const REACTIONS = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👏', '🙏'];
 const MAX_AVATAR_CHARS = 200000;
 const MAX_TOPS = 20; // ro'yxat tepasiga mahkamlanadigan chatlar
-const CHAT_BGS = ['std', 'tong', 'oqshom', 'bog', 'img', 'album', 'stk', 'stkset'];
-const MAX_GIF_CHARS = 4200000; // GIF fon ~3 MB gacha (baza joyi cheklangan)
-const BG_IMAGE_RE = /^data:image\/(webp|jpeg|png|gif);base64,/;
-const okBgImage = (v, max) => typeof v === 'string' && v.length <= (v.startsWith('data:image/gif') ? Math.min(max, MAX_GIF_CHARS) : max) && BG_IMAGE_RE.test(v);
-const MAX_BG_CHARS = 6000000;  // fon rasmi asl sifatida (~4,3 MB fayl)
-const MAX_WP = 60;              // bitta chatda almashinadigan fon rasmlari soni
-const MAX_WP_CHARS = 6000000;   // bitta rasm asl sifatida (~4,3 MB fayl); bazada bo'lsa server xotirasida saqlanmaydi
+// Fonga rasm qo'yilmaydi: faqat rang yoki animatsiyali stiker (avval yuklangan rasmlar bazada turibdi, lekin ko'rsatilmaydi)
+const CHAT_BGS = ['std', 'tong', 'oqshom', 'bog', 'stk', 'stkset'];
+const ANIM_RE = /\.(tgs|webm|gif)$/;
+const NO_PICTURE_BG = "Endi fonga rasm qo'yilmaydi, faqat animatsiyali stiker. Ilovani yopib, qayta oching";
 const socketsOf = (name) => [...(devices.get(name)?.keys() || [])];
 const emitTo = (names, event, payload) => {
   for (const n of names) {
@@ -1901,17 +1898,27 @@ io.on('connection', (socket) => {
     ack({ ok: true, results: results.slice(0, 60) });
   });
 
-  // Chat foni: chatdagi hammaga ko'rinadi. Rasm bo'lsa data URL (1600px gacha).
-  socket.on('set_chat_bg', ({ chatId, bg, restore } = {}, ack = () => {}) => {
+  // Fonda turgan eski rasm yangi fon qo'yilganda yo'qolmaydi: yuklangan fon rasmlari ro'yxatiga (c.wp) o'tadi
+  async function keepOldPicture(c) {
+    if (c.bg?.id !== 'img') return;
+    if (hasPlaceholder(c.bg)) await hydrate('c:' + c.id);
+    const old = c.bg, image = old?.image;
+    if (old?.id !== 'img' || !image) return;
+    if (isPlaceholder(image)) throw new Error("rasm bazadan o'qilmadi");
+    const id = crypto.randomBytes(6).toString('hex');
+    if (store.kind === 'postgres') await store.putBlob(`w:${c.id}:${id}`, ['image'], image);
+    if (c.bg !== old || !chats.has(c.id)) { store.delBlobs(`w:${c.id}:${id}`).catch(() => {}); return; } // shu orada boshqasi almashtirgan
+    wpImages.set(`${c.id}/${id}`, { chatId: c.id, id, image: store.kind === 'postgres' ? sigOf(image) : image });
+    (c.wp ||= []).push({ id, by: me, at: Date.now() });
+    c.bg = null;
+  }
+  // Chat foni: chatdagi hammaga ko'rinadi. Rang, bitta stiker yoki to'plam
+  socket.on('set_chat_bg', async ({ chatId, bg, restore } = {}, ack = () => {}) => {
     const c = chats.get(chatId);
     if (restore && c?.bgv) return ack({ ok: true }); // tiklash yangi fonni bosib ketmasin
     if (!me || !c || !isMember(c, me) || !bg || typeof bg !== 'object') return ack({ ok: false });
-    if (!CHAT_BGS.includes(bg.id)) return ack({ ok: false });
+    if (!CHAT_BGS.includes(bg.id)) return ack({ ok: false, error: bg.id === 'img' || bg.id === 'album' ? NO_PICTURE_BG : undefined });
     const clean = { id: bg.id, dim: Math.max(0, Math.min(85, Math.round(Number(bg.dim) || 0))) };
-    if (bg.id === 'img') {
-      if (!okBgImage(bg.image, MAX_BG_CHARS)) return ack({ ok: false, error: "Rasm juda katta yoki noto'g'ri" });
-      clean.image = bg.image;
-    }
     if (bg.id === 'stk') { // fon o'rnida stiker (animatsiyali ham): kutubxonadagi manzil yoki kichik stiker fayli
       const s = bg.sticker;
       const ok = typeof s === 'string' && ((LIB_FILE_RE.test(s) && libPaths.has(s)) || (s.length <= MAX_IMAGE_CHARS && STICKER_RE.test(s)));
@@ -1921,42 +1928,23 @@ io.on('connection', (socket) => {
     if (bg.id === 'stkset') { // tanlangan to'plam stikerlari fonda navbat bilan (har daqiqada) almashadi
       const set = typeof bg.set === 'string' && allSets().find((x) => x.id === bg.set);
       if (!set || !set.stickers.length) return ack({ ok: false, error: "To'plam topilmadi" });
+      if (!set.stickers.some((x) => ANIM_RE.test(x))) return ack({ ok: false, error: "Bu to'plamda animatsiyali stiker topilmadi" });
       clean.set = set.id;
     }
+    try { await keepOldPicture(c); } catch (err) {
+      console.error("Eski fon rasmini olib qo'yib bo'lmadi:", err.message);
+      return ack({ ok: false, error: "Fonni saqlab bo'lmadi, qayta urinib ko'ring" });
+    }
+    if (!chats.has(c.id) || !isMember(c, me)) return ack({ ok: false });
     c.bg = clean;
     c.bgv = Date.now();
     scheduleSave();
     emitTo(recipientsOf(c), 'chat_bg', { chatId: c.id, bg: clean, bgv: c.bgv, by: me, quiet: !!restore });
     ack({ ok: true });
   });
-  // Almashinadigan fon: chat a'zolaridan istalgani rasm qo'shadi yoki olib tashlaydi.
-  // Qaysi rasm ko'rinishini telefon soatdan hisoblaydi (har daqiqada keyingisi), shuning uchun hamma bir xil rasmni ko'radi.
+  // Almashinadigan fon rasmlari olib tashlangan. Avval yuklanganlari o'chirilmaydi, yangisi qabul qilinmaydi (eski ilova yuborsa)
   const sendWp = (c) => emitTo(recipientsOf(c), 'chat_wp', { chatId: c.id, wp: c.wp.map((w) => w.id), by: me });
-  socket.on('wp_add', async ({ chatId, image } = {}, ack = () => {}) => {
-    const c = chats.get(chatId);
-    if (!me || !c || !isMember(c, me)) return ack({ ok: false });
-    if (!okBgImage(image, MAX_WP_CHARS)) {
-      return ack({ ok: false, error: "Rasm juda katta yoki noto'g'ri" });
-    }
-    c.wp = c.wp || [];
-    if (c.wp.length >= MAX_WP) return ack({ ok: false, error: `Ko'pi bilan ${MAX_WP} ta rasm qo'yish mumkin` });
-    const id = crypto.randomBytes(6).toString('hex');
-    let kept = image;
-    if (store.kind === 'postgres') { // rasm darhol bazaga yoziladi, xotirada faqat belgisi qoladi
-      try { await store.putBlob(`w:${c.id}:${id}`, ['image'], image); } catch (err) {
-        console.error("Fon rasmini saqlab bo'lmadi:", err.message);
-        return ack({ ok: false, error: "Rasmni saqlab bo'lmadi, qayta urinib ko'ring" });
-      }
-      kept = sigOf(image);
-    }
-    if (!chats.has(c.id) || (c.wp || []).length >= MAX_WP) { store.delBlobs(`w:${c.id}:${id}`).catch(() => {}); return ack({ ok: false }); }
-    c.wp = c.wp || [];
-    wpImages.set(`${c.id}/${id}`, { chatId: c.id, id, image: kept });
-    c.wp.push({ id, by: me, at: Date.now() });
-    scheduleSave();
-    sendWp(c);
-    ack({ ok: true, id });
-  });
+  socket.on('wp_add', (data, ack = () => {}) => ack({ ok: false, error: NO_PICTURE_BG }));
   socket.on('wp_delete', ({ chatId, id } = {}, ack = () => {}) => {
     const c = chats.get(chatId);
     if (!me || !c || !isMember(c, me) || !(c.wp || []).some((w) => w.id === id)) return ack({ ok: false });
@@ -1970,6 +1958,7 @@ io.on('connection', (socket) => {
   socket.on('get_chat_bg', async ({ chatId } = {}, ack = () => {}) => {
     const c = chats.get(chatId);
     if (!me || !c || !isMember(c, me)) return ack({ ok: false });
+    if (c.bg && !CHAT_BGS.includes(c.bg.id)) return ack({ ok: true, bg: { id: 'std', dim: 0 }, bgv: c.bgv || 0 }); // eski rasm fon ko'rsatilmaydi
     if (hasPlaceholder(c.bg)) await hydrate('c:' + c.id);
     ack({ ok: true, bg: c.bg || null, bgv: c.bgv || 0 });
   });
