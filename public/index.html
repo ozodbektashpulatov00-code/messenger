@@ -559,6 +559,41 @@ button{border-radius:10px}
   #composer .icon-btn,#composer .field .icon-btn{width:40px!important}
   #composer #sendBtn{width:48px!important;margin-left:0}
 }
+
+/* --- Guruh boshqaruvi --- */
+.sys{align-self:center;max-width:88%;margin:5px 0;padding:4px 12px;border-radius:13px;background:color-mix(in srgb,#000 30%,transparent);color:#fff;font-size:13px;line-height:1.35;text-align:center;overflow-wrap:anywhere}
+.msg .sender[data-role]:not([data-role=""])::after{content:attr(data-role);margin-left:10px;font-size:12px;font-weight:400;color:var(--muted)}
+.role{flex:none;font-size:12.5px;color:var(--muted)}
+.role.top{color:var(--accent)}
+.grp-desc{white-space:pre-wrap;overflow-wrap:anywhere;font-size:15px;line-height:1.4;background:var(--panel2);border-radius:12px;padding:10px 12px;margin:2px 0 6px}
+.grp-desc small,.grp-head{display:block;color:var(--accent);font-size:13.5px;font-weight:600}
+.grp-head{padding:10px 6px 2px}
+.grp-row{width:100%;background:none;color:var(--text);text-align:left;font-weight:400;font-size:15.5px;padding:13px 6px;border-radius:10px;display:flex;align-items:center;gap:12px}
+.grp-row:hover{background:var(--hover)}
+.grp-row.danger{color:var(--red)}
+.grp-row>span{flex:1;min-width:0}
+.grp-row small{display:block;color:var(--muted);font-size:13px;margin-top:2px}
+.sw{flex:none;width:44px;height:26px;border-radius:13px;background:color-mix(in srgb,var(--muted) 55%,transparent);position:relative;transition:background .15s}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .15s}
+[aria-checked=true]>.sw{background:var(--accent)}
+[aria-checked=true]>.sw::after{transform:translateX(18px)}
+.pick-dot{flex:none;width:24px;height:24px;border-radius:50%;border:2px solid var(--muted);display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;color:transparent}
+[aria-checked=true]>.pick-dot{background:var(--accent);border-color:var(--accent);color:#fff}
+.grp-list{overflow-y:auto;min-height:120px;margin:0 -8px}
+.grp-list .item{min-height:60px;padding:7px 14px}
+.grp-list .item .ava{width:44px;height:44px;font-size:17px}
+.grp-form{display:flex;align-items:center;gap:12px}
+.grp-form .ava{width:72px;height:72px;font-size:28px}
+.grp-form .set-actions{flex:1;flex-wrap:wrap}
+.grp-form .set-actions button{font-size:14px;padding:10px 8px}
+#grpCard textarea{width:100%;min-height:76px;resize:none;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px 14px;outline:none}
+#grpCard textarea:focus{border-color:var(--accent)}
+#grpCard>*{flex:none}
+#grpCard>.grp-list{flex:1 1 auto}
+.wide{width:100%;padding:13px 16px;font-size:16px}
+#sureText{margin:0;line-height:1.45;font-size:15.5px;white-space:pre-line;overflow-wrap:anywhere}
+#roBar{padding:14px 16px calc(14px + env(safe-area-inset-bottom));text-align:center;color:var(--muted);background:var(--panel);box-shadow:0 -1px 0 var(--line);font-size:15px}
+#composer.ro{display:none!important}
 </style>
 </head>
 <body>
@@ -734,6 +769,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
         <button id="recSend" class="icon-btn" aria-label="Ovozli xabarni yuborish"><svg class="ic" aria-hidden="true"><use href="#i-send"/></svg></button>
       </div>
     </div>
+    <div id="roBar" hidden>🔒 Bu guruhda faqat adminlar yozadi</div>
     <input type="file" id="mediaFile" accept="image/*,video/*" hidden>
   </main>
 </div>
@@ -879,6 +915,17 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
     <div id="profActions" class="set-actions"></div>
     <div id="profMembers"></div>
     <input type="file" id="gavaFile" accept="image/*" hidden>
+  </div>
+</div>
+
+<!-- Guruh: yaratish, tahrirlash, a'zo qo'shish, ruxsatlar (ichi kodda chiziladi) -->
+<div id="grpBox" class="sheet"><div class="card" id="grpCard"></div></div>
+<!-- Muhim amalni tasdiqlash -->
+<div id="sureBox" class="sheet">
+  <div class="card">
+    <h3 id="sureTitle"></h3>
+    <p id="sureText"></p>
+    <div class="set-actions"><button id="sureNo" class="gray">Bekor qilish</button><button id="sureYes"></button></div>
   </div>
 </div>
 
@@ -1244,6 +1291,10 @@ function chatMenu(c, x, y) {
   items.push([top ? '📌 Tepadan olish' : '📌 Tepaga mahkamlash', () => setChatPref(c.id, { top: !top })]);
   if (!isSaved(c)) items.push([muted ? '🔔 Ovozini yoqish' : "🔕 Ovozini o'chirish", () => setChatPref(c.id, { mute: !muted })]);
   items.push(['🧹 Chatni tozalash', () => askClearChat(c, x, y)]);
+  if (c.type === 'group') {
+    items.push(['🚪 Guruhdan chiqish', () => leaveGroup(c)]);
+    if (c.owner === me) items.push(["🗑 Guruhni o'chirish", () => deleteGroup(c)]);
+  }
   popMenu(items, x, y);
 }
 // Tepaga mahkamlash va ovozsiz qilish: faqat o'zimga tegishli, hamma telefonlarimda bir xil
@@ -1298,9 +1349,12 @@ function previewOf(m) {
     case 'video': return '🎬 Video';
     case 'pack': return '🧩 Stiker guruhi';
     case 'call': return callLabel(m);
+    case 'sys': return m.text;
     default: return '';
   }
 }
+// Ro'yxatda ko'rinadigan oxirgi xabar
+const lastOf = (m) => (m ? { from: m.from, preview: previewOf(m), time: m.time, ...(m.kind === 'sys' ? { sys: true } : {}) } : null);
 // Qo'ng'iroq yozuvi: kim qilganiga qarab matn o'zgaradi
 function callLabel(m) {
   const mine = m.from === me;
@@ -1326,7 +1380,7 @@ function renderSidebar() {
   cl.innerHTML = '';
   chatOrder(chats).forEach((c) => {
     const title = chatTitle(c);
-    const who = c.last && (isSaved(c) ? '' : c.last.from === me ? 'Siz: ' : c.type === 'direct' ? '' : c.last.from + ': ');
+    const who = c.last && (isSaved(c) || c.last.sys ? '' : c.last.from === me ? 'Siz: ' : c.type === 'direct' ? '' : c.last.from + ': ');
     cl.appendChild(item({
       title,
       sub: c.last ? who + c.last.preview : isSaved(c) ? "O'zingiz uchun yozuvlar" : "Hali xabar yo'q",
@@ -1382,6 +1436,11 @@ function renderTopbar() {
   const typing = typingText(c);
   $('chatStatus').textContent = typing || (direct ? (on ? 'onlayn' : lastSeenText(title)) : isSaved(c) ? "faqat siz ko'rasiz" : c.members.length ? `${c.members.length} a'zo` : 'hamma uchun');
   $('chatStatus').className = typing ? 'typing' : on ? 'on' : '';
+  // Guruhda yozish o'chirilgan bo'lsa, oddiy a'zoda yozish qatori o'rnida izoh turadi
+  const ro = !groupCan(c, 'send');
+  if (ro && !$('composer').classList.contains('ro')) { if (recState) finishRec(true); closePanels(); }
+  $('composer').classList.toggle('ro', ro);
+  $('roBar').hidden = !ro;
 }
 
 function openDirect(name) {
@@ -1512,6 +1571,7 @@ function renderPinBar() {
   const p = c?.pinned;
   $('pinBar').hidden = !p;
   if (!p) return;
+  $('pinClose').hidden = !groupCan(c, 'pin');
   $('pinText').textContent = (c.type === 'direct' || p.kind === 'call' ? '' : `${p.from}: `) + p.preview;
 }
 $('pinOpen').onclick = () => { const p = chatOf(currentChat)?.pinned; if (p) focusMsg(p.id); };
@@ -1847,6 +1907,13 @@ function quoteEl(r) {
 }
 
 function msgEl(m) {
+  if (m.kind === 'sys') { // xizmat yozuvi: "Ali guruhga qo'shdi: Vali"
+    const s = document.createElement('div');
+    s.className = 'sys';
+    s.dataset.id = m.id;
+    s.textContent = m.text;
+    return s;
+  }
   const d = document.createElement('div');
   d.dataset.id = m.id;
   const bare = m.kind === 'sticker' || m.kind === 'vnote';
@@ -1859,6 +1926,7 @@ function msgEl(m) {
     const s = document.createElement('div');
     s.className = 'sender';
     s.textContent = m.from;
+    s.dataset.role = groupRole(chatOf(m.chatId), m.from);
     d.appendChild(s);
   }
   if (m.fwd) {
@@ -2033,7 +2101,7 @@ $('selDel').onclick = () => {
   };
   if (isSaved(chatOf(chatId))) { if (confirm(`${n} ta xabar o'chirilsinmi?`)) del(true); return; }
   const items = [["🙈 Faqat o'zimdan", () => { if (confirm(`${n} ta xabar faqat sizdan o'chirilsinmi? Boshqalarda qoladi.`)) del(false); }]];
-  if (list.every((m) => m.from === me)) items.push(['🗑 Hamma uchun', () => { if (confirm(`${n} ta xabar hamma uchun o'chirilsinmi?`)) del(true); }]);
+  if (groupAdmin(chatOf(chatId)) || list.every((m) => m.from === me)) items.push(['🗑 Hamma uchun', () => { if (confirm(`${n} ta xabar hamma uchun o'chirilsinmi?`)) del(true); }]);
   items.push(['Bekor qilish', () => {}]);
   popMenu(items, innerWidth, innerHeight - 80);
 };
@@ -2110,9 +2178,9 @@ function openMsgMenu(m, x, y) {
   if (m.kind === 'sticker' && m.image) add("🧩 To'plamni ko'rish", () => openSetView(m));
   if (m.kind === 'photo' && m.image) add('✂️ Stiker yasash', () => makeStickerFrom(m.image));
   const pinnedNow = chatOf(m.chatId)?.pinned?.id === m.id;
-  add(pinnedNow ? '📌 Mahkamdan olish' : '📌 Mahkamlash', () => pinMsg(m.chatId, pinnedNow ? null : m.id));
+  if (groupCan(chatOf(m.chatId), 'pin')) add(pinnedNow ? '📌 Mahkamdan olish' : '📌 Mahkamlash', () => pinMsg(m.chatId, pinnedNow ? null : m.id));
   if (mineOnly) add("🗑 O'chirish", () => deleteMsg(m, true));
-  if (m.from === me && !mineOnly) add("🗑 Hamma uchun o'chirish", () => deleteMsg(m, true));
+  if ((m.from === me && !mineOnly) || groupAdmin(chatOf(m.chatId))) add("🗑 Hamma uchun o'chirish", () => deleteMsg(m, true));
   if (!mineOnly) add(m.from === me ? "🙈 Faqat o'zimdan o'chirish" : "🗑 O'zimdan o'chirish", () => deleteMsg(m, false));
   menu.style.display = 'flex';
   menu.style.left = Math.max(8, Math.min(x, innerWidth - menu.offsetWidth - 8)) + 'px';
@@ -2370,7 +2438,7 @@ function openProfile() {
   $('profAva').replaceChildren(chatAvaEl(c));
   $('profSub').textContent = direct ? (isOnline(title) ? 'onlayn' : lastSeenText(title))
     : isSaved(c) ? "Bu chatni faqat siz ko'rasiz. Bu yerga yozing yoki xabarni bosib «Saqlash»ni tanlang."
-      : c.members.length ? `${c.members.length} a'zo` : 'hamma uchun';
+      : `${c.members.length} a'zo, ${c.members.filter(isOnline).length} onlayn`;
   const act = $('profActions');
   act.replaceChildren();
   const btn = (label, cls, fn) => {
@@ -2391,21 +2459,16 @@ function openProfile() {
       notice(`🔑 ${title} ning PIN kodi bekor qilindi`);
     });
   } else if (!isSaved(c)) {
-    btn('📷 Guruh rasmi', 'gray', () => $('gavaFile').click());
-    if (c.avatar) btn('🗑 Olib tashlash', 'gray', () => { if (confirm('Guruh rasmi olib tashlansinmi?')) setGroupAvatar(c.id, null); });
+    if (groupCan(c, 'add')) btn("➕ A'zo qo'shish", 'gray', () => addMembers(c.id));
+    if (groupCan(c, 'info')) btn('✏️ Tahrirlash', 'gray', () => editGroup(c.id));
+    btn('🚪 Chiqish', 'gray', () => leaveGroup(c));
   }
   const muted = mutes.includes(c.id);
   if (!isSaved(c)) btn(muted ? '🔔 Ovozini yoqish' : "🔕 Ovozini o'chirish", 'gray', () => { closeProfile(); setChatPref(c.id, { mute: !muted }); });
   btn('🧹 Chatni tozalash', 'gray', () => { closeProfile(); askClearChat(c); });
   const list = $('profMembers');
   list.replaceChildren();
-  if (!direct && !isSaved(c)) for (const n of c.members) {
-    list.appendChild(item({
-      title: n === me ? `${n} (siz)` : n, avaName: n, online: isOnline(n),
-      sub: isOnline(n) ? 'onlayn' : lastSeenText(n),
-      onclick: () => { if (n !== me) { closeProfile(); openDirect(n); } },
-    }));
-  }
+  if (!direct && !isSaved(c)) list.append(...groupDetails(c));
   $('profBox').style.display = 'flex';
 }
 const closeProfile = () => { $('profBox').style.display = 'none'; };
@@ -2413,26 +2476,22 @@ $('profClose').onclick = closeProfile;
 $('profBox').onclick = (e) => { if (e.target === $('profBox')) closeProfile(); };
 document.querySelector('#topbar .left').onclick = openProfile;
 $('meBtn').onclick = () => openSetup();
-function setGroupAvatar(chatId, image) {
-  socket.emit('set_chat_avatar', { chatId, image }, (res) => {
-    if (!res?.ok) return alert(res?.error || "Rasmni saqlab bo'lmadi");
-    notice(image ? '✅ Guruh rasmi yangilandi' : 'Guruh rasmi olib tashlandi');
-  });
-}
+// Guruh rasmini tanlash: fn ga tayyor kvadrat rasm beriladi
+let gavaPick = null;
+function pickGroupPhoto(fn) { gavaPick = fn; $('gavaFile').click(); }
 $('gavaFile').onchange = async () => {
   const f = $('gavaFile').files[0];
   $('gavaFile').value = '';
-  if (!f || !currentChat) return;
-  try { setGroupAvatar(currentChat, await avatarFrom(f)); } catch { alert("Bu rasmni ochib bo'lmadi. Boshqasini tanlang."); }
+  if (!f || !gavaPick) return;
+  try { gavaPick(await avatarFrom(f)); } catch { alert("Bu rasmni ochib bo'lmadi. Boshqasini tanlang."); }
 };
 // Guruh rasmi telefonda ham saqlanadi: server qayta ishga tushib uni unutsa, shu nusxadan qaytariladi
-socket.on('chat_avatar', async ({ chatId, avatar, av, by, quiet }) => {
+socket.on('chat_avatar', async ({ chatId, avatar, av }) => {
   const c = chatOf(chatId);
   if (c) { c.avatar = avatar; c.av = av; }
   saveChatList();
   renderSidebar();
   if (chatId === currentChat && $('profBox').style.display === 'flex') openProfile();
-  if (by !== me && !quiet && c) notice(avatar ? `🖼 ${by} guruh rasmini o'zgartirdi` : `${by} guruh rasmini olib tashladi`);
   try {
     const image = avatar ? await readAsDataURL(await (await fetch(avatar)).blob()) : null;
     await kvSet('gava:' + chatId, { image, av });
@@ -2459,17 +2518,244 @@ $('videoBtn').onclick = () => {
 };
 
 // ---------- Guruh ----------
+// Rollar: egasi, admin, a'zo. Tugmalar rolga qarab ko'rinadi, lekin ruxsatni har doim server tekshiradi (groups.js).
+const PERMS = [
+  ['send', 'Xabar yozish', "O'chirilsa, faqat adminlar yozadi"],
+  ['add', "Yangi a'zo qo'shish", ''],
+  ['pin', 'Xabarni mahkamlash', ''],
+  ['info', "Nom, rasm va tavsifni o'zgartirish", ''],
+];
+const groupAdmin = (c, name = me) => c?.type === 'group' && (c.owner === name || (c.admins || []).includes(name));
+const groupCan = (c, what) => c?.type !== 'group' || groupAdmin(c) || c.perms?.[what] !== false;
+const groupRole = (c, name) => (c?.type !== 'group' ? '' : c.owner === name ? 'egasi' : groupAdmin(c, name) ? 'admin' : '');
+// Element yasash: mk('button', { className, onclick }, ...ichidagilar)
+function mk(tag, props = {}, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids.filter((k) => k !== null && k !== undefined && k !== ''));
+  return e;
+}
+async function groupAct(ev, data, done) {
+  const res = await emitAsync(ev, data);
+  if (!res?.ok) { alert(res?.error || "Bo'lmadi. Internetni tekshirib, qayta urining."); return null; }
+  if (done) notice(done);
+  return res;
+}
+// Tasdiqlash oynasi: true — rozi
+function askSure(title, text, yes, danger = true) {
+  return new Promise((resolve) => {
+    $('sureTitle').textContent = title;
+    $('sureText').textContent = text;
+    $('sureYes').textContent = yes;
+    $('sureYes').className = danger ? 'red' : '';
+    const done = (v) => { $('sureBox').style.display = 'none'; resolve(v); };
+    $('sureYes').onclick = () => done(true);
+    $('sureNo').onclick = () => done(false);
+    $('sureBox').onclick = (e) => { if (e.target === $('sureBox')) done(false); };
+    $('sureBox').style.display = 'flex';
+  });
+}
+const closeGrp = () => { $('grpBox').style.display = 'none'; };
+$('grpBox').onclick = (e) => { if (e.target === $('grpBox')) closeGrp(); };
+function openGrp(title, ...nodes) {
+  const x = mk('button', { className: 'icon-btn', onclick: closeGrp });
+  x.setAttribute('aria-label', 'Yopish');
+  x.innerHTML = '<svg class="ic" aria-hidden="true"><use href="#i-close"/></svg>';
+  $('grpCard').replaceChildren(mk('div', { className: 'set-head' }, mk('h3', { textContent: title }), x), ...nodes);
+  $('grpBox').style.display = 'flex';
+}
+// Belgilanadigan qator (ruxsat yoki odam)
+function checkable(el, on, change) {
+  el.setAttribute('role', 'switch');
+  el.setAttribute('aria-checked', String(on));
+  el.onclick = () => { const v = el.getAttribute('aria-checked') !== 'true'; el.setAttribute('aria-checked', String(v)); change(v); };
+  return el;
+}
+// Odamlarni tanlash ro'yxati
+function memberPicker(names, onChange) {
+  const picked = new Set();
+  const list = mk('div', { className: 'grp-list' });
+  const draw = (q = '') => {
+    const found = names.filter((n) => n.toLowerCase().includes(q));
+    list.replaceChildren(...found.map((n) => {
+      const el = item({ title: n, sub: isOnline(n) ? 'onlayn' : lastSeenText(n), online: isOnline(n) });
+      el.append(mk('span', { className: 'pick-dot', textContent: '✓' }));
+      return checkable(el, picked.has(n), (v) => { if (v) picked.add(n); else picked.delete(n); onChange(picked); });
+    }));
+    if (!found.length) list.append(mk('p', { className: 'tab-empty', textContent: names.length ? 'Topilmadi' : "Qo'shadigan odam yo'q: ilovaga kirganlarning hammasi guruhda" }));
+  };
+  draw();
+  const search = names.length > 6 ? mk('input', { type: 'search', placeholder: '🔍 Ism', oninput: () => draw(search.value.trim().toLowerCase()) }) : null;
+  return { picked, nodes: [search, list].filter(Boolean) };
+}
+// Rasm, nom va tavsif maydonlari (yaratish va tahrirlash uchun bir xil)
+function groupForm({ name = '', desc = '', avatar = null } = {}) {
+  let image; // undefined — tegilmagan, null — olib tashlandi, matn — yangi rasm
+  const nameIn = mk('input', { value: name, maxLength: 40, placeholder: 'Guruh nomi', autocomplete: 'off' });
+  const descIn = mk('textarea', { value: desc, maxLength: 255, placeholder: 'Tavsif (ixtiyoriy)' });
+  const ava = mk('div'), btns = mk('div', { className: 'set-actions' });
+  const draw = () => {
+    const now = image === undefined ? avatar : image;
+    ava.replaceChildren(avaEl(nameIn.value.trim() || '👥', false, now));
+    btns.replaceChildren(
+      mk('button', { className: 'gray', textContent: now ? '📷 Almashtirish' : "📷 Rasm qo'yish", onclick: () => pickGroupPhoto((d) => { image = d; draw(); }) }),
+      ...(now ? [mk('button', { className: 'gray', textContent: '🗑 Olib tashlash', onclick: () => { image = null; draw(); } })] : []),
+    );
+  };
+  nameIn.oninput = draw;
+  draw();
+  return { nodes: [mk('div', { className: 'grp-form' }, ava, btns), nameIn, descIn], nameIn, value: () => ({ name: nameIn.value.trim(), desc: descIn.value.trim(), image }) };
+}
 $('newGroupBtn').onclick = () => {
-  const name = prompt('Guruh nomi:');
-  if (!name) return;
-  const members = (prompt("A'zolar (vergul bilan, masalan: ali, vali):") || '')
-    .split(',').map((s) => s.trim()).filter(Boolean);
-  socket.emit('create_group', { name, members }, (res) => {
-    if (!res.ok) return alert(res.error);
+  const form = groupForm();
+  const go = mk('button', { className: 'wide', textContent: 'Guruh yaratish' });
+  const pick = memberPicker(users.map((u) => u.name).filter((n) => n !== me).sort((a, b) => a.localeCompare(b)),
+    (set) => { go.textContent = set.size ? `Guruh yaratish (${set.size + 1} kishi)` : 'Guruh yaratish'; });
+  go.onclick = async () => {
+    const v = form.value();
+    if (!v.name) { form.nameIn.focus(); return alert('Guruh nomini yozing'); }
+    go.disabled = true;
+    const res = await groupAct('create_group', { ...v, members: [...pick.picked] });
+    go.disabled = false;
+    if (!res) return;
+    closeGrp();
     if (!chatOf(res.chat.id)) chats.push(res.chat);
     openChat(res.chat.id);
-  });
+  };
+  openGrp('Yangi guruh', ...form.nodes, mk('div', { className: 'grp-head', textContent: "A'zolar" }), ...pick.nodes, go);
 };
+function editGroup(chatId) {
+  const c = chatOf(chatId);
+  if (!c) return;
+  const form = groupForm(c);
+  const save = mk('button', { className: 'wide', textContent: 'Saqlash' });
+  save.onclick = async () => {
+    const v = form.value();
+    if (!v.name) { form.nameIn.focus(); return alert("Guruh nomi bo'sh bo'lmasin"); }
+    save.disabled = true;
+    const ok = (v.image === undefined || await groupAct('set_chat_avatar', { chatId, image: v.image }))
+      && await groupAct('group_edit', { chatId, name: v.name, desc: v.desc }, '✅ Saqlandi');
+    save.disabled = false;
+    if (ok) closeGrp();
+  };
+  openGrp('Guruhni tahrirlash', ...form.nodes, save);
+}
+function addMembers(chatId) {
+  const c = chatOf(chatId);
+  if (!c) return;
+  const go = mk('button', { className: 'wide', textContent: "Qo'shish", disabled: true });
+  const pick = memberPicker(users.map((u) => u.name).filter((n) => !c.members.includes(n)).sort((a, b) => a.localeCompare(b)),
+    (set) => { go.disabled = !set.size; go.textContent = set.size ? `Qo'shish (${set.size})` : "Qo'shish"; });
+  go.onclick = async () => {
+    go.disabled = true;
+    if (await groupAct('group_add', { chatId, members: [...pick.picked] }, "✅ A'zolar qo'shildi")) closeGrp(); else go.disabled = false;
+  };
+  const hint = mk('p', { className: 'hint', textContent: c.perms?.history ? "Yangi a'zolar eski xabarlarni ham ko'radi." : "Yangi a'zolar faqat qo'shilganidan keyingi xabarlarni ko'radi." });
+  openGrp("A'zo qo'shish", ...pick.nodes, hint, go);
+}
+function groupPerms(chatId) {
+  const c = chatOf(chatId);
+  if (!c) return;
+  const row = ([key, label, note]) => {
+    const el = mk('button', { className: 'grp-row' }, mk('span', {}, label, note ? mk('small', { textContent: note }) : null), mk('i', { className: 'sw' }));
+    return checkable(el, !!c.perms?.[key], async (v) => {
+      if (!(await groupAct('group_perms', { chatId, perms: { [key]: v } }))) el.setAttribute('aria-checked', String(!v));
+    });
+  };
+  openGrp('Ruxsatlar', mk('div', { className: 'grp-head', textContent: "Oddiy a'zolar nima qila oladi" }), ...PERMS.map(row),
+    mk('div', { className: 'grp-head', textContent: "Yangi a'zolar" }), row(['history', "Eski xabarlarni ko'radi", "O'chiq bo'lsa, faqat qo'shilganidan keyingilarini ko'radi"]));
+}
+// Profil oynasidagi guruh qismi: tavsif, ruxsatlar, a'zolar, o'chirish
+function groupDetails(c) {
+  const rank = (n) => (c.owner === n ? 0 : groupAdmin(c, n) ? 1 : isOnline(n) ? 2 : 3);
+  const members = [...c.members].sort((a, b) => rank(a) - rank(b));
+  return [
+    c.desc ? mk('div', { className: 'grp-desc' }, mk('small', { textContent: 'Tavsif' }), c.desc) : null,
+    groupAdmin(c) ? mk('button', { className: 'grp-row', onclick: () => groupPerms(c.id) }, mk('span', {}, '🔐 Ruxsatlar', mk('small', { textContent: "Oddiy a'zolar nima qila olishini tanlash" }))) : null,
+    mk('div', { className: 'grp-head', textContent: `A'zolar (${c.members.length})` }),
+    ...members.map((n) => {
+      const el = item({ title: n === me ? `${n} (siz)` : n, avaName: n, online: isOnline(n), sub: isOnline(n) ? 'onlayn' : lastSeenText(n) });
+      const role = groupRole(c, n);
+      if (role) el.append(mk('span', { className: 'role' + (c.owner === n ? ' top' : ''), textContent: role }));
+      if (n !== me) {
+        el.onclick = (e) => memberMenu(c, n, e.clientX || innerWidth / 2, e.clientY || innerHeight / 2);
+      }
+      return el;
+    }),
+    c.owner === me ? mk('button', { className: 'grp-row danger', textContent: "🗑 Guruhni o'chirish", onclick: () => deleteGroup(c) }) : null,
+  ].filter(Boolean);
+}
+function memberMenu(c, name, x, y) {
+  const mine = c.owner === me, adm = groupAdmin(c, name), chatId = c.id;
+  const items = [['💬 Shaxsiy yozish', () => { closeProfile(); openDirect(name); }]];
+  if (mine) {
+    items.push(adm ? ['⭐ Adminlikdan olish', () => groupAct('group_admin', { chatId, name, on: false })] : ['⭐ Admin qilish', () => groupAct('group_admin', { chatId, name, on: true })]);
+    items.push(['👑 Egalikni topshirish', async () => {
+      if (await askSure('Egalikni topshirish', `Guruhning yangi egasi: ${name}.\nSiz admin bo'lib qolasiz. Guruhni o'chirish va admin tayinlash endi uning qo'lida bo'ladi.`, 'Topshirish')) groupAct('group_owner', { chatId, name });
+    }]);
+  }
+  if (c.owner !== name && (mine || (groupAdmin(c) && !adm))) {
+    items.push(['🚫 Guruhdan chiqarish', async () => {
+      if (await askSure('Guruhdan chiqarish', `${name} «${c.name}» guruhidan chiqarilsinmi? Guruh uning ro'yxatidan yo'qoladi.`, 'Chiqarish')) groupAct('group_remove', { chatId, name });
+    }]);
+  }
+  if (items.length === 1) return items[0][1]();
+  popMenu(items, x, y);
+}
+async function leaveGroup(c) {
+  const rest = c.members.filter((n) => n !== me);
+  const heir = (c.admins || []).find((n) => rest.includes(n)) || rest[0];
+  const text = !rest.length ? "Siz oxirgi a'zosiz: chiqsangiz, guruh va undagi hamma xabarlar o'chadi."
+    : `«${c.name}» guruhidan chiqasizmi? U ro'yxatingizdan yo'qoladi, yozgan xabarlaringiz guruhda qoladi.${c.owner === me ? `\n\nGuruhning yangi egasi: ${heir}.` : ''}`;
+  if (await askSure('Guruhdan chiqish', text, 'Chiqish')) groupAct('group_leave', { chatId: c.id });
+}
+async function deleteGroup(c) {
+  const text = `«${c.name}» guruhi hamma ${c.members.length} a'zo uchun butunlay o'chadi: xabarlar, rasm va videolar, fon rasmlari.\n\nQaytarib bo'lmaydi.`;
+  if (await askSure("Guruhni o'chirish", text, "Hamma uchun o'chirish")) groupAct('group_delete', { chatId: c.id });
+}
+// Nom, a'zolar, rollar yoki ruxsatlar o'zgardi
+socket.on('chat_update', (sum) => {
+  const c = chatOf(sum.id);
+  if (!c) return;
+  Object.assign(c, sum);
+  saveChatList();
+  renderSidebar();
+  if (sum.id !== currentChat) return;
+  renderPinBar();
+  for (const s of document.querySelectorAll('#messages .sender')) s.dataset.role = groupRole(c, s.textContent);
+  if ($('profBox').style.display === 'flex') openProfile();
+});
+// Guruh o'chirildi, undan chiqdim yoki meni chiqarishdi: bu telefondagi nusxasi ham tozalanadi
+function forgetChat(id) {
+  chats = chats.filter((c) => c.id !== id);
+  delete messages[id];
+  delete older[id];
+  delete typingNow[id];
+  for (const o of outbox.filter((x) => x.chatId === id)) dropPending(o.cid);
+  cacheAll('meta').then((meta) => cacheTx(['msgs', 'meta'], (tx) => {
+    for (const m of meta) if (m.chatId === id) { tx.objectStore('msgs').delete(m.id); tx.objectStore('meta').delete(m.id); }
+  }));
+  for (const k of ['gava:', 'bg:']) kvSet(k + id, null).catch(() => {});
+  saveChatList();
+  if (id === currentChat) {
+    for (const b of ['profBox', 'grpBox', 'sureBox']) $(b).style.display = 'none';
+    closeMsgMenu();
+    leaveChat();
+    if (history.state?.chat) history.back();
+    $('messages').replaceChildren(mk('div', { id: 'empty', textContent: 'Chapdan suhbatni tanlang' }));
+    $('chatTitle').textContent = $('chatStatus').textContent = '';
+    $('chatAva').replaceChildren();
+    $('composer').style.display = 'none';
+    $('roBar').hidden = true;
+  }
+  renderSidebar();
+}
+socket.on('chat_removed', ({ chatId, name, reason, by }) => {
+  if (!chatOf(chatId)) return;
+  forgetChat(chatId);
+  notice(reason === 'left' ? `«${name}» guruhidan chiqdingiz`
+    : reason === 'removed' ? `${by} sizni «${name}» guruhidan chiqardi`
+      : by === me ? `🗑 «${name}» guruhi o'chirildi` : `🗑 ${by} «${name}» guruhini o'chirdi`);
+});
 
 // ---------- Yuborish ----------
 // Xabar avval telefonda saqlanadi va darhol ko'rinadi (🕓), server qabul qilgach o'chiriladi.
@@ -2619,6 +2905,7 @@ async function onReady(res) {
     gone: goneAll.filter((g) => g.all).map((g) => g.id),
     hidden: goneAll.filter((g) => !g.all).map((g) => g.id),
   });
+  for (const id of syncRes?.left || []) forgetChat(id); // oflayn paytida guruh o'chirilgan yoki meni undan chiqarishgan
   const held = waiting;
   waiting = [];
   for (const [ev, args] of held) socket.emit(ev, ...args);
@@ -5215,8 +5502,8 @@ socket.on('message', ({ chatId, msg }) => {
   if (!gap) list.push(msg);
   const c = chatOf(chatId);
   if (c) {
-    c.last = { from: msg.from, preview: previewOf(msg), time: msg.time };
-    if (msg.from !== me) c.unread = (c.unread || 0) + 1;
+    c.last = lastOf(msg);
+    if (msg.from !== me && msg.kind !== 'sys') c.unread = (c.unread || 0) + 1;
   }
   if (chatId === currentChat && !gap) {
     // Faqat yangi xabar qo'shiladi: ijro etilayotgan ovoz va video to'xtab qolmaydi
@@ -5269,7 +5556,7 @@ socket.on('message_deleted', ({ chatId, id, forAll, last }) => {
   if (c && last !== undefined) c.last = last;
   if (chatId === currentChat) {
     const el = msgNode(id), prev = el?.previousElementSibling;
-    if (prev?.classList.contains('day') && !el.nextElementSibling?.matches('.msg:not(.pending)')) prev.remove(); // kunning yagona xabari edi
+    if (prev?.classList.contains('day') && !el.nextElementSibling?.matches('.msg:not(.pending),.sys')) prev.remove(); // kunning yagona xabari edi
     el?.remove();
     if (selIds?.delete(id)) { if (selIds.size) paintPick(); else endSelect(); }
   }
@@ -5292,7 +5579,7 @@ socket.on('chat_cleared', ({ chatId, at, all, by }) => {
   const c = chatOf(chatId);
   if (c) {
     const last = messages[chatId][messages[chatId].length - 1];
-    c.last = last ? { from: last.from, preview: previewOf(last), time: last.time } : null;
+    c.last = lastOf(last);
     c.unread = 0;
     if (c.pinned && (all || c.pinned.time <= at)) c.pinned = null;
   }

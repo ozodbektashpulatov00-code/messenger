@@ -389,6 +389,16 @@ function pgStore(urlList, opts = {}) {
     where.delete(rec);
   }
 
+  // O'chirilgan guruhning hamma yozuvlari: xabarlar, rasm-videolar, fonlar (xotiraga olinmaganlari ham), hamma bazalardan
+  async function dropChat(id) {
+    const q = (col) => `(${col} = $1 OR starts_with(${col}, $2) OR starts_with(${col}, $3))`;
+    const args = [`c:${id}`, `m:${id}:`, `w:${id}:`];
+    if (dbs.some((d) => !d.ready)) throw new Error("Baza hali ulanmagan");
+    await main.pool.query(`DELETE FROM kv WHERE ${q('key')}`, args);
+    await Promise.all(dbs.map((d) => d.pool.query(`DELETE FROM blobs WHERE ${q('rec')}`, args)));
+    for (const k of [...where.keys()]) if (k === args[0] || k.startsWith(args[1]) || k.startsWith(args[2])) where.delete(k);
+  }
+
   // Bazalar qancha joy egallagani (baytda): har biri, jami va fon rasmlari
   async function usage() {
     const list = await Promise.all(dbs.map(async (d) => {
@@ -412,7 +422,7 @@ function pgStore(urlList, opts = {}) {
     };
   }
 
-  return { kind: 'postgres', count: dbs.length, init, load, loadOlder, searchOlder, dropOlder, dropOldMedia, save, hydrate, getRec, getBlob, putBlob, putBlobs, delBlobs, usage,
+  return { kind: 'postgres', count: dbs.length, init, load, loadOlder, searchOlder, dropOlder, dropOldMedia, save, hydrate, getRec, getBlob, putBlob, putBlobs, delBlobs, dropChat, usage,
     end: () => Promise.all(dbs.map((d) => d.pool.end())) };
 }
 
@@ -444,6 +454,7 @@ function fileStore(file) {
     async putBlob() {},
     async putBlobs() {},
     async delBlobs() {},
+    async dropChat() {},
     async usage() {
       try { return { total: fs.statSync(file).size, wp: null }; } catch { return { total: 0, wp: null }; }
     },
