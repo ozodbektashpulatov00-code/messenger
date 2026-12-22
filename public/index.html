@@ -303,8 +303,8 @@ input:not([type=range]):focus{border-color:var(--accent)}
 #busy{display:none;position:fixed;top:calc(76px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);background:var(--panel);color:var(--text);border:1px solid var(--line);padding:10px 18px;border-radius:14px;z-index:41;box-shadow:0 6px 20px rgba(10,5,16,.35);font-size:14px;white-space:pre-line;text-align:center;max-width:92vw;width:max-content}
 
 /* Kalkulyatordan chatga o'tish: yurakcha ichida O va Z */
-#intro{position:fixed;inset:0;z-index:100;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 45%,#4a2648,#1c1524 70%);cursor:pointer;animation:introOut .5s ease-in 3s forwards}
-#intro svg{width:min(330px,82vw);overflow:visible;transform-origin:50% 50%;animation:introBeat .9s ease-in-out 2.15s,introGrow .5s ease-in 3s forwards}
+#intro{position:fixed;top:0;right:0;bottom:0;left:0;z-index:100;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 45%,#4a2648,#1c1524 70%);cursor:pointer;animation:introOut .5s ease-in 3s forwards}
+#intro svg{width:82vw;max-width:330px;overflow:visible;transform-origin:50% 50%;animation:introBeat .9s ease-in-out 2.15s,introGrow .5s ease-in 3s forwards}
 #intro path{stroke-linecap:round;stroke-linejoin:round}
 #intro .h{fill:url(#introG);fill-opacity:0;stroke:#ffa26b;stroke-width:3;stroke-dasharray:1 1;stroke-dashoffset:1;animation:introDraw .95s ease-in-out .1s forwards,introFill .7s ease-out .75s forwards}
 #intro .l{fill:#ffeeda;fill-opacity:0;stroke:#ffeeda;stroke-width:1.1;stroke-dasharray:1 1;stroke-dashoffset:1;animation:introDraw 1s ease-in-out .85s forwards,introFill .5s ease-out 1.45s forwards}
@@ -318,8 +318,7 @@ input:not([type=range]):focus{border-color:var(--accent)}
 @keyframes introOut{to{opacity:0}}
 /* Animatsiya sahifa haqiqatan ko'ringanda boshlanadi (ilova orqada yuklanayotganda o'tib ketmasin) */
 #intro.wait,#intro.wait *{animation-play-state:paused!important}
-/* Telefonda "animatsiyalarni o'chirish" yoqilgan bo'lsa ham yurak va harflar sekin paydo bo'ladi (harakatsiz) */
-@media (prefers-reduced-motion:reduce){#intro svg,#intro .p{animation:none!important}#intro .h,#intro .l{stroke-dasharray:none!important;stroke-dashoffset:0!important;animation:introFill .9s ease-out .2s forwards!important}#intro .l{animation-delay:.9s!important}#intro .l.z{animation-delay:1.4s!important}}
+/* prefers-reduced-motion bu yerda ataylab hisobga olinmaydi: animatsiya hamma telefonda bir xil (qisqa, ekranga tegilsa o'tib ketadi) */
 
 /* Qo'shimchalar: profil rasmi, reaksiyalar, uzatish, qidiruv, yozmoqda */
 .dbbar{height:10px;border-radius:5px;background:color-mix(in srgb,var(--text) 15%,transparent);overflow:hidden;margin:6px 0 2px}
@@ -601,6 +600,7 @@ button{border-radius:10px}
 <script>
 // Android ilova kalkulyatorni o'zida ko'rsatib, saytni ?u=1 bilan ochadi
 // Chatga o'tish animatsiyasi. Harflar: Fleur De Leah shrifti (SIL Open Font License). Ekranga tegilsa, darhol o'tadi.
+const INTRO_MS = 3500;
 function playIntro() {
   if (document.getElementById('intro')) return;
   const heart = 'M120 206C64 164 20 126 20 76C20 42 46 18 76 18C96 18 112 29 120 46C128 29 144 18 164 18C194 18 220 42 220 76C220 126 176 164 120 206Z';
@@ -625,9 +625,24 @@ function playIntro() {
     requestAnimationFrame(() => requestAnimationFrame(() => {
       if (started || !box.isConnected) return;
       started = true;
-      box.classList.remove('wait');
-      setTimeout(end, 3500);
+      run();
     }));
+  }
+  // Vaqtni o'zimiz yuritamiz: telefon sekin bo'lsa yoki chat yuklanayotganda qotib qolsa, animatsiya shu joyida
+  // kutadi, yurak va harflar chizilishi o'tib ketmaydi. Har kadrda ko'pi bilan 50 ms oldinga yuradi.
+  function run() {
+    const anims = box.getAnimations?.({ subtree: true });
+    if (!anims?.length) { box.classList.remove('wait'); setTimeout(end, INTRO_MS); return; } // eski brauzer
+    let last = null, at = 0;
+    const step = (now) => {
+      if (!box.isConnected) return;
+      if (last !== null) at += Math.min(50, Math.max(0, now - last));
+      last = now;
+      if (at >= INTRO_MS) return end();
+      for (const a of anims) a.currentTime = at;
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
   }
   box.onclick = end;
   document.body.appendChild(box);
