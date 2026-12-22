@@ -5126,6 +5126,20 @@ function paintBg() {
 }
 // Stiker fon: yozishmalar ortida alohida qatlam (animatsiyali stiker ham harakatlanadi)
 let fxSrc = null;
+// Rasm va video stiker (512 piksel) butun ekranda xira ko'rinmasin: grafik chipda tiniqroq chiziladi.
+// Kod faqat kerak bo'lganda yuklanadi; yuklanmasa, stiker oddiy ko'rinishda qolaveradi. (.tgs vektor, o'zi tiniq)
+let sharpLoad = null;
+function sharpenFx(el) {
+  if (el.tagName !== 'VIDEO' && el.tagName !== 'IMG') return;
+  sharpLoad ||= new Promise((resolve, reject) => {
+    const sc = document.createElement('script');
+    sc.src = '/sharp-bg.js?v=1';
+    sc.onload = resolve;
+    sc.onerror = () => { sharpLoad = null; sc.remove(); reject(new Error('sharp-bg')); };
+    document.head.appendChild(sc);
+  });
+  sharpLoad.then(() => { if (el.isConnected) SharpBg.attach(el); }).catch(() => {});
+}
 function placeFx() {
   const m = $('messages'), fx = $('bgFx');
   fx.style.top = m.offsetTop + 'px';
@@ -5148,7 +5162,9 @@ function paintFx(v) {
   fx.innerHTML = '';
   sweepAnims();
   fxSrc = v.sticker;
-  fx.appendChild(stickerEl(v.sticker, 'fx-stk'));
+  const el = stickerEl(v.sticker, 'fx-stk');
+  fx.appendChild(el);
+  sharpenFx(el);
   if (v.id === 'stkset') { // keyingi stiker oldindan yuklab qo'yiladi
     const next = setSticker(v.set, Date.now() + STK_MS);
     if (next && next !== v.sticker) (next.endsWith('.tgs') ? tgsJson(next) : fetch(next)).catch(() => {});
