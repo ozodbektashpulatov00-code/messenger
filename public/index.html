@@ -2504,9 +2504,32 @@ socket.on('chat_avatar', async ({ chatId, avatar, av }) => {
 
 // ---------- Videolar (18+) ----------
 let videoUrl = null;
+let ownBrowser = null; // telefon ishlab chiqaruvchisining o'z brauzeri (Android paket nomi)
 function setVideo(url) {
   videoUrl = url || null;
   $('videoBtn').hidden = !videoUrl;
+  if (videoUrl) findOwnBrowser(); // bosilganda kutib o'tirmaslik uchun oldindan aniqlanadi
+}
+// Chrome telefon modelini faqat so'ralganda aytadi. Notanish model, iPhone va kompyuterda null qoladi: sayt odatdagidek ochiladi
+async function findOwnBrowser() {
+  const ua = navigator.userAgentData;
+  if (window.AndroidApp || ua?.platform !== 'Android') return;
+  if (/MiuiBrowser|SamsungBrowser|HeyTapBrowser|VivoBrowser/i.test(navigator.userAgent)) return; // allaqachon o'sha brauzerda
+  try { ownBrowser = ownBrowserFor((await ua.getHighEntropyValues(['model'])).model || ''); } catch { /* odatdagidek ochiladi */ }
+}
+function ownBrowserFor(model) {
+  // Xiaomi, Redmi, POCO: "Redmi Note 8", "M2101K6G", "23129RAA4G"; oxiri C bo'lsa Xitoy uchun chiqarilgan
+  if (/^(M\d{4}|2\d{3})[0-9A-Z]*C$/.test(model)) return 'com.android.browser';
+  if (/^(redmi|poco|xiaomi|mix?\b)/i.test(model) || /^(M\d{4}|2\d{3})[0-9A-Z]*[A-Z][0-9A-Z]*$/.test(model)) return 'com.mi.globalbrowser';
+  if (/^SM-/i.test(model)) return 'com.sec.android.app.sbrowser'; // Samsung
+  if (/^CPH\d/i.test(model)) return 'com.heytap.browser'; // Oppo, OnePlus
+  if (/^V\d{4}/i.test(model)) return 'com.vivo.browser';
+  return null;
+}
+// Chrome'ga "shu manzilni mana bu brauzerda och" deydi; u brauzer telefonda bo'lmasa, sayt Chrome'ning o'zida ochiladi
+function intentUrl(url, pkg) {
+  const { href } = new URL(url);
+  return `intent:${href.slice('https:'.length)}#Intent;scheme=https;package=${pkg};S.browser_fallback_url=${encodeURIComponent(href)};end`;
 }
 $('videoBtn').onclick = () => {
   if (!videoUrl) return;
@@ -2516,7 +2539,7 @@ $('videoBtn').onclick = () => {
   }
   if (window.AndroidApp) { location.href = videoUrl; return; } // APK uni brauzerda ochadi
   // Bunday saytlar boshqa sayt ichida ochilishni taqiqlaydi, shuning uchun alohida oynada ochiladi
-  const w = window.open(videoUrl, '_blank');
+  const w = window.open(ownBrowser ? intentUrl(videoUrl, ownBrowser) : videoUrl, '_blank');
   if (w) w.opener = null; // ochilgan sayt bu sahifaga tegolmasin
   else location.href = videoUrl;
 };
