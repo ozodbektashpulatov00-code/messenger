@@ -1,7 +1,7 @@
 // Ilova qobig'ini telefonda saqlaydi: server uxlab yotganda ham kalkulyator ochiladi.
 // Sahifaning o'zi avval serverdan so'raladi (yangilik darhol ko'rinsin); javob kechiksa, saqlangan nusxa beriladi.
-const CACHE = 'shell-v5';
-const SHELL = ['/', '/calc.js?v=4', '/manifest.json', '/icon-192.png', '/icon-512.png', '/vendor/lottie_light.min.js', '/socket.io/socket.io.js'];
+const CACHE = 'shell-v6';
+const SHELL = ['/', '/calc.js?v=5', '/manifest.json', '/icon-192.png', '/icon-512.png', '/vendor/lottie_light.min.js', '/socket.io/socket.io.js'];
 const WAIT_MS = 2500;
 // Almashinadigan fon rasmlari (4 MB gacha) har daqiqada kerak: bir marta yuklanib, telefonda saqlanadi.
 // Oddiy brauzer keshi kichik bo'lgani uchun (ilovada ~20 MB) alohida saqlanadi; o'chirilgan rasmni sahifa tozalaydi.

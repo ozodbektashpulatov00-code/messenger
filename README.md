@@ -98,7 +98,7 @@ Neon'ni ulash:
 - Bir ism bir nechta qurilmada ochiq bo'lsa, xabar hammasiga boradi (`devices`).
 
 ## Kalkulyator
-- Natijasi 2027 chiqadigan istalgan amal hisoblanganda (= bosilganda) suhbat ochiladi: masalan `2000+27`, `4054÷2`, `3000−973`. Faqat `2027` terib = bosish ochmaydi. Eski maxsus amal ham ishlaydi.
+- Natijasi 2027 chiqadigan istalgan amal hisoblanganda (= bosilganda) suhbat ochiladi: masalan `2000+27`, `4054÷2`, `3000−973`. Faqat `2027` terib = bosish ochmaydi.
 - Suhbatni ochadigan amal tarixga hech qachon yozilmaydi (`opensChat`), "=" ikki marta bosilib ketsa ham suhbat ochiladi.
 - Imkoniyatlar: qavs, foiz (200+10% = 220), ± , jonli natija, tarix (oxirgi 100 ta, faqat shu qurilmada: `localStorage.calcHist`; misol yoki natijaga tegilsa qaytadi), nusxa olish, "=" ni takrorlash (5+3 = = → 11), f(x) tugmasida ilmiy panel (√, daraja, sin/cos/tan, ln/log, π, e, x!, Deg/Rad, 2nd) va xotira (M+, M−, MR, MC). Telefon yonboshlatilsa, ilmiy panel yonida turadi.
 - Hisob o'nlik sonlarda (BigInt, 50 xona) bajariladi: 0.1+0.2 = 0.3, 1÷3 = ×3 = 1. Butun natija 21 xonagacha to'liq, qolganlari 15 xona.

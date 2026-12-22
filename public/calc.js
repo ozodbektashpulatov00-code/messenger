@@ -1,19 +1,7 @@
-// Oddiy kalkulyator. Natijasi 2027 bo'lgan amal hisoblanganda (yoki eski maxsus amal terilganda) Calc.onUnlock chaqiriladi.
+// Oddiy kalkulyator. Natijasi 2027 bo'lgan amal hisoblanganda Calc.onUnlock chaqiriladi.
 // Saytda ham, Android ilovada ham shu bitta fayl ishlatiladi.
 (() => {
-  const CODE = '1ivh1daev5r'; // amalning o'zi emas, undan olingan raqam
   const UNLOCK_RESULT = '2027'; // natijasi shu son chiqqan istalgan amal (= bosilganda) suhbatni ochadi
-  const hash = (str) => {
-    let a = 0xdeadbeef, b = 0x41c6ce57;
-    for (const ch of str) {
-      const c = ch.charCodeAt(0);
-      a = Math.imul(a ^ c, 2654435761);
-      b = Math.imul(b ^ c, 1597334677);
-    }
-    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
-    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
-    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
-  };
 
   // ---------- Aniq hisob ----------
   // Sonlar o'nlik ko'rinishda (BigInt) saqlanadi: 0.1+0.2 = 0.3, katta sonlar ham yaxlitlanmaydi.
@@ -246,7 +234,7 @@
   const HIST_MAX = 100;
   let hist = [];
   // Suhbatni ochadigan amal tarixga hech qachon yozilmaydi
-  const opensChat = (ex, res) => hash(ex) === CODE || (res === UNLOCK_RESULT && hasOp(ex));
+  const opensChat = (ex, res) => res === UNLOCK_RESULT && hasOp(ex);
   function remember(ex, res) {
     if (!hasOp(ex) || opensChat(ex, res)) return;
     const last = hist[hist.length - 1];
@@ -468,7 +456,6 @@
     done = false;
     if (!expr) ans = null;
     paint();
-    if (hash(expr) === CODE) opening = setTimeout(() => { opening = null; api.onUnlock(); }, 200);
   }
   function press(k) {
     if (opening) {
