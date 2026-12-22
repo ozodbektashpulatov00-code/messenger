@@ -494,6 +494,24 @@ button{border-radius:10px}
 .set-tabs button{border-radius:10px}
 .set-tabs button.active{outline:0;background:color-mix(in srgb,var(--accent) 18%,transparent)}
 .stk.picked{border-radius:10px}
+.stk.peeking{background:color-mix(in srgb,var(--accent) 22%,transparent)!important;border-radius:10px}
+/* Barmoq bosib turilganda: katta stiker ro'yxat ustida ko'rinadi, barmoq surilsa almashadi; qo'yib yuborilsa tugmalar chiqadi */
+#peekBox.slide{background:rgba(0,0,0,.25);pointer-events:none;justify-content:flex-start;padding:max(16px,env(safe-area-inset-top)) 16px 24px}
+#peekBox.slide.low{justify-content:flex-end}
+#peekBox.slide .controls{display:none}
+#peekBox.slide #peekImg{background:var(--panel);border-radius:22px;padding:14px;box-shadow:0 8px 30px rgba(0,0,0,.35)}
+/* To'plamni tahrirlash oynasi */
+#editSetBox .name-row{display:flex;gap:8px;flex:none}
+#editSetBox .name-row input{flex:1;min-width:0}
+#editSetBox .name-row button{flex:none}
+#editSetBox .set-grid{min-height:80px}
+#editSetBox .stk.picked{outline:2px solid var(--red)}
+#editSetBox .stk{position:relative}
+#editSetBox .stk.picked::after{content:"✕";position:absolute;top:2px;right:2px;width:20px;height:20px;border-radius:50%;background:var(--red);color:#fff;font-size:12px;line-height:20px;text-align:center}
+#editDel{flex:none}
+#editSetBox .set-actions button{padding:12px 6px;font-size:15px;white-space:nowrap}
+.sets-row .sets-name.own{cursor:pointer}
+.sets-row .sets-name.own small{color:var(--accent)}
 
 /* --- Xabar menyusi --- */
 #msgMenu{border:0;border-radius:14px;padding:4px 0;min-width:220px;box-shadow:0 6px 28px rgba(0,0,0,.28);overflow:hidden}
@@ -544,7 +562,7 @@ button{border-radius:10px}
 </style>
 </head>
 <body>
-<script src="/calc.js?v=3"></script>
+<script src="/calc.js?v=4"></script>
 <script>
 // Android ilova kalkulyatorni o'zida ko'rsatib, saytni ?u=1 bilan ochadi
 // Chatga o'tish animatsiyasi. Harflar: Fleur De Leah shrifti (SIL Open Font License). Ekranga tegilsa, darhol o'tadi.
@@ -651,6 +669,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
         <span id="tabTitle" class="tab-title"></span>
         <button id="pickBtn" class="gray">☑ Tanlash</button>
         <button id="bgSetBtn" class="gray" title="Shu to'plam stikerlari fonda har daqiqada almashadi">🖼 Fon</button>
+        <button id="editSetBtn" class="gray" title="To'plamni tahrirlash" aria-label="To'plamni tahrirlash" hidden>✏️</button>
         <button id="delSetBtn" class="gray">🗑 To'plam</button>
         <button id="pickAll" class="gray" hidden>Hammasi</button>
         <button id="pickDel" class="red" hidden>🗑 O'chirish</button>
@@ -748,7 +767,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
 <div id="setsBox" class="sheet">
   <div class="card">
     <div class="set-head"><h3>Stiker to'plamlari</h3><button id="setsClose" class="icon-btn" aria-label="Yopish"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button></div>
-    <p class="hint">⬆⬇ — paneldagi tartib. 🙈 — paneldan yashirish (keyin 👁 bilan qaytadi). 📤 — do'stga yuborish.</p>
+    <p class="hint">⬆⬇ — paneldagi tartib. 🙈 — paneldan yashirish (keyin 👁 bilan qaytadi). 📤 — do'stga yuborish. O'zingiz yuklagan to'plamni tahrirlash uchun nomini bosing.</p>
     <div id="setsList"></div>
     <button id="setsUpload" class="gray">＋ Yangi to'plam yuklash</button>
   </div>
@@ -776,6 +795,20 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
   </div>
 </div>
 <input type="file" id="editFile" accept="image/*" hidden>
+
+<!-- O'z to'plamini tahrirlash: nomi, stiker qo'shish va o'chirish -->
+<div id="editSetBox" class="sheet">
+  <div class="card">
+    <div class="set-head"><h3>To'plamni tahrirlash</h3><button id="editSetClose" class="icon-btn" aria-label="Yopish"><svg class="ic" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div class="name-row"><input id="editSetName" maxlength="40" placeholder="To'plam nomi" aria-label="To'plam nomi"><button id="editSetSave">Saqlash</button></div>
+    <p class="hint" id="editSetHint"></p>
+    <div id="editSetGrid" class="set-grid"></div>
+    <button id="editDel" class="red" hidden></button>
+    <div class="set-actions"><button id="editAddFiles" class="gray">📁 Fayl qo'shish</button><button id="editAddMake" class="gray">✂️ Rasmdan yasash</button></div>
+  </div>
+</div>
+<input type="file" id="editSetFile" multiple hidden>
+<input type="file" id="editSetPhoto" accept="image/*" hidden>
 
 <!-- Xabarni uzatish (forward) -->
 <div id="fwdBox" class="sheet">
@@ -996,7 +1029,7 @@ function rememberLogin(res) {
 function checkVersion(v) {
   if (!v || localStorage.getItem('appVer') === v) return;
   navigator.serviceWorker?.getRegistration().then((r) => r?.update()).catch(() => {});
-  Promise.all(['/', '/calc.js?v=3'].map((u) => fetch(u, { cache: 'no-cache' })))
+  Promise.all(['/', '/calc.js?v=4'].map((u) => fetch(u, { cache: 'no-cache' })))
     .then(() => localStorage.setItem('appVer', v)).catch(() => {});
 }
 const setFileKey = (res) => { if (res.fileKey) document.cookie = `fk=${res.fileKey}; path=/lib; max-age=31536000; samesite=lax`; };
@@ -1078,6 +1111,7 @@ function loadLibrary(pull = false) {
     library = sets || [];
     if (library.some((s) => s.id === wantedSet)) { stickerTab = wantedSet; wantedSet = null; }
     renderStickerPanel();
+    renderEditSet();
     if (currentChat && currentBg().id === 'stkset') paintBg();
     if (pull) pullSync();
   });
@@ -2099,7 +2133,7 @@ document.addEventListener('click', (e) => {
     return;
   }
   // Panellar faqat tashqariga yoki o'z tugmasiga bosilganda yopiladi
-  if ($('stickerPanel').classList.contains('open') && !t.closest('#stickerPanel,#stickerBtn,#peekBox,#setsBox,#makeBox,#uploadBox,#fwdBox,.stk-editor')) closePanels();
+  if ($('stickerPanel').classList.contains('open') && !t.closest('#stickerPanel,#stickerBtn,#peekBox,#setsBox,#makeBox,#uploadBox,#editSetBox,#fwdBox,.stk-editor')) closePanels();
   if ($('emojiPanel').classList.contains('open') && !t.closest('#emojiPanel,#composer')) closePanels();
 }, true);
 document.addEventListener('keydown', (e) => {
@@ -2752,36 +2786,100 @@ async function toggleFav(src) {
   await kvSet('favStickers', list.includes(src) ? list.filter((x) => x !== src) : [src, ...list]);
 }
 
-// Stiker tugmasi: bosilsa onPick, bosib turilsa (yoki o'ng tugma) katta ko'rinish
-function stickerBtnEl(src, onPick, onDelete = null) {
+// Stiker tugmasi: bosilsa onPick, bosib turilsa (yoki o'ng tugma) katta ko'rinish.
+// Bosib turgan barmoq surilsa, ostidagi stiker katta ko'rinadi; qo'yib yuborilganda o'sha stikerning tugmalari chiqadi.
+// onSend — katta ko'rinishdagi "Yuborish" (null bo'lsa tugma chiqmaydi)
+const stkPeek = new WeakMap(); // tugma -> { src, open }
+let slide = null; // { cur, pid }
+function stickerBtnEl(src, onPick, onDelete = null, onSend = onPick) {
   const b = document.createElement('button');
   b.className = 'stk';
   b.appendChild(stickerEl(src, 'thumb'));
-  let timer = null, held = false, x = 0, y = 0;
-  const cancel = () => clearTimeout(timer);
-  const peek = () => { cancel(); if (picking) return; held = true; openPeek(src, onPick, onDelete); };
-  b.onpointerdown = (e) => {
-    held = false; x = e.clientX; y = e.clientY;
+  const open = () => openPeek(src, onSend, onDelete);
+  stkPeek.set(b, { src, open });
+  let timer = null, held = false, pid = null, x = 0, y = 0;
+  const cancel = () => { clearTimeout(timer); pid = null; };
+  const peek = () => {
+    const finger = pid;
     cancel();
-    if (e.button === 0) timer = setTimeout(peek, 450);
+    if (picking) return;
+    held = true;
+    if (finger === null) return open(); // o'ng tugma: darhol tugmalari bilan
+    startSlide(b, finger, y);
   };
-  b.onpointermove = (e) => { if (Math.hypot(e.clientX - x, e.clientY - y) > 10) cancel(); };
+  b.onpointerdown = (e) => {
+    cancel();
+    held = false; x = e.clientX; y = e.clientY;
+    if (e.button === 0 && e.isPrimary) { pid = e.pointerId; timer = setTimeout(peek, 450); }
+  };
+  b.onpointermove = (e) => { if (!slide && Math.hypot(e.clientX - x, e.clientY - y) > 10) cancel(); };
   b.onpointerup = b.onpointercancel = b.onpointerleave = cancel;
   b.oncontextmenu = (e) => { e.preventDefault(); if (!held) peek(); };
+  // Katta ko'rinish ochilgach ro'yxat surilmasin (undan oldin odatdagidek suriladi)
+  b.addEventListener('touchmove', (e) => { if (slide && e.cancelable) e.preventDefault(); }, { passive: false });
   b.onclick = () => { if (!held) onPick(); held = false; };
   return b;
 }
+function startSlide(b, pid, y) {
+  slide = { cur: null, pid };
+  swallowClick = true; // barmoq boshqa joyda qo'yib yuborilsa, u yerdagi tugma bosilib ketmasin
+  navigator.vibrate?.(15);
+  $('peekBox').classList.add('slide');
+  $('peekBox').style.display = 'flex';
+  slideTo(b, y);
+}
+function slideTo(b, y) {
+  // Katta stiker barmoqni to'smasin: barmoq pastda bo'lsa tepada, tepada bo'lsa pastda turadi
+  const h = innerHeight, box = $('peekBox').classList;
+  if (y > h * 0.5) box.remove('low'); else if (y < h * 0.4) box.add('low');
+  if (!b || b === slide.cur) return;
+  slide.cur?.classList.remove('peeking');
+  slide.cur = b;
+  b.classList.add('peeking');
+  showPeekImg(stkPeek.get(b).src, b.querySelector('video'));
+}
+function endSlide() {
+  const b = slide?.cur;
+  slide = null;
+  $('peekBox').classList.remove('slide', 'low');
+  b?.classList.remove('peeking');
+  if (b) stkPeek.get(b).open(); else closePeek();
+}
+document.addEventListener('pointermove', (e) => {
+  if (!slide || e.pointerId !== slide.pid) return;
+  const b = document.elementFromPoint(e.clientX, e.clientY)?.closest('.stk');
+  slideTo(b && stkPeek.has(b) ? b : null, e.clientY);
+});
+for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, (e) => { if (slide && e.pointerId === slide.pid) endSlide(); });
 
+let peekSrc = null; // hozir katta ko'rinib turgani (qo'yib yuborilganda animatsiya boshidan boshlanmasin)
+function showPeekImg(src, thumb = null) {
+  if (peekSrc === src) return;
+  peekSrc = src;
+  const el = stickerEl(src, 'peek-img');
+  if (thumb?.readyState >= 2) { // video stiker yuklanguncha bo'sh joy emas, ro'yxatdagi kadri ko'rinib tursin
+    const c = document.createElement('canvas');
+    c.width = thumb.videoWidth / 2; c.height = thumb.videoHeight / 2;
+    c.getContext('2d').drawImage(thumb, 0, 0, c.width, c.height);
+    el.poster = c.toDataURL('image/webp', 0.8);
+  }
+  $('peekImg').innerHTML = '';
+  $('peekImg').appendChild(el);
+  sweepAnims();
+}
 function closePeek() {
+  slide?.cur?.classList.remove('peeking');
+  slide = null;
+  peekSrc = null;
   $('peekBox').style.display = 'none';
+  $('peekBox').classList.remove('slide', 'low');
   $('peekImg').innerHTML = '';
   sweepAnims();
 }
 async function openPeek(src, onPick, onDelete = null) {
-  const img = $('peekImg');
-  img.innerHTML = '';
-  img.appendChild(stickerEl(src, 'peek-img'));
+  showPeekImg(src);
   $('peekBox').style.display = 'flex';
+  $('peekSend').style.display = onPick ? '' : 'none';
   $('peekSend').onclick = () => { closePeek(); onPick(); };
   const paintFav = async () => {
     $('peekFav').textContent = (await loadFavs()).includes(src) ? '★ Sevimlilardan olish' : "☆ Sevimlilarga qo'shish";
@@ -2855,6 +2953,7 @@ function paintHead(title, count, set) {
   $('tabTitle').textContent = picking ? `${picking.size} ta belgilandi` : `${title} · ${count} ta`;
   $('pickBtn').hidden = !!picking || count === 0;
   $('delSetBtn').hidden = !!picking || !set;
+  $('editSetBtn').hidden = !!picking || !set || !isOwn(set);
   $('bgSetBtn').hidden = !!picking || !set || !currentChat;
   for (const id of ['pickAll', 'pickDel', 'pickCancel']) $(id).hidden = !picking;
   $('pickDel').disabled = !picking || picking.size === 0;
@@ -2881,6 +2980,7 @@ async function renderTab() {
   const head = () => paintHead(title, list.length, set);
   head();
   $('delSetBtn').onclick = () => removeSet(set);
+  $('editSetBtn').onclick = () => openEditSet(set);
 
   const mine = tab === 'mine';
   $('mineBox').hidden = !mine;
@@ -2934,7 +3034,7 @@ function markTab(tab) {
 // ---------- Qidiruv: emoji yoki so'z bo'yicha (Telegram'dagi kabi) ----------
 async function renderSearch(turn) {
   markTab('search');
-  for (const id of ['pickBtn', 'delSetBtn', 'pickAll', 'pickDel', 'pickCancel']) $(id).hidden = true;
+  for (const id of ['pickBtn', 'editSetBtn', 'delSetBtn', 'pickAll', 'pickDel', 'pickCancel']) $(id).hidden = true;
   $('mineBox').hidden = true;
   $('recentBox').hidden = true;
   const q = $('stkSearch').value;
@@ -3630,8 +3730,9 @@ function renderSetsBox() {
     name.className = 'sets-name';
     name.textContent = set.name;
     const small = document.createElement('small');
-    small.textContent = `${set.stickers.length} ta stiker${on ? '' : ' · yashirilgan'}${isOwn(set) ? ' · sizniki' : ''}`;
+    small.textContent = isOwn(set) ? `${set.stickers.length} ta · ✏️ tahrirlash` : `${set.stickers.length} ta stiker${on ? '' : ' · yashirilgan'}`;
     name.appendChild(small);
+    if (isOwn(set)) { name.classList.add('own'); name.setAttribute('role', 'button'); name.onclick = () => { closeSetsBox(); openEditSet(set); }; }
     const btn = (text, title, fn, disabled = false) => {
       const b = document.createElement('button');
       b.textContent = text;
@@ -3657,6 +3758,133 @@ function renderSetsBox() {
   });
   sweepAnims();
 }
+// ---------- O'z to'plamini tahrirlash (Telegram'dagi kabi): nomi, stiker qo'shish va o'chirish ----------
+let editing = null; // { id, picked:Set }
+const editedSet = () => (editing ? library.find((s) => s.id === editing.id && isOwn(s)) : null);
+// Aloqa uzilib javob kelmasa, oyna "yuklanmoqda"da qotib qolmasin
+const askServer = (ev, data, ms = 60000) => Promise.race([emitAsync(ev, data),
+  new Promise((r) => setTimeout(() => r({ ok: false, error: "Server javob bermadi. Internetni tekshiring" }), ms))]);
+function openEditSet(set) {
+  picking = null;
+  editing = { id: set.id, picked: new Set() };
+  $('editSetName').value = set.name;
+  $('editSetBox').style.display = 'flex';
+  renderEditSet();
+  $('editSetGrid').scrollTop = 0;
+}
+function closeEditSet() {
+  editing = null;
+  $('editSetBox').style.display = 'none';
+  $('editSetGrid').innerHTML = '';
+  sweepAnims();
+}
+$('editSetClose').onclick = closeEditSet;
+$('editSetBox').onclick = (e) => { if (e.target === $('editSetBox')) closeEditSet(); };
+function paintEditSet() {
+  const set = editedSet();
+  if (!set) return;
+  const n = editing.picked.size;
+  const name = $('editSetName').value.trim();
+  $('editSetSave').disabled = !name || name === set.name;
+  $('editSetHint').textContent = `${set.stickers.length} ta stiker (${MAX_SET_STICKERS} tagacha). O'chirish uchun stikerlarni bosib belgilang.`;
+  $('editDel').hidden = n === 0;
+  $('editDel').textContent = `🗑 ${n} ta stikerni o'chirish`;
+}
+function renderEditSet() {
+  if (!editing) return;
+  if ($('editSetBox').style.display === 'none') { editing = null; return; } // telefonning "orqaga" tugmasi bilan yopilgan
+  const set = editedSet();
+  if (!set) return closeEditSet(); // boshqa qurilmada o'chirilgan
+  editing.picked = new Set([...editing.picked].filter((x) => set.stickers.includes(x)));
+  const grid = $('editSetGrid');
+  const top = grid.scrollTop;
+  grid.innerHTML = '';
+  set.stickers.forEach((src) => {
+    const b = stickerBtnEl(src, () => {
+      if (!editing.picked.delete(src)) editing.picked.add(src);
+      b.classList.toggle('picked', editing.picked.has(src));
+      paintEditSet();
+    }, () => deleteFromSet([src]), null);
+    b.classList.toggle('picked', editing.picked.has(src));
+    grid.appendChild(b);
+  });
+  grid.scrollTop = top;
+  paintEditSet();
+  sweepAnims();
+}
+$('editSetName').oninput = paintEditSet;
+$('editSetName').onkeydown = (e) => { if (e.key === 'Enter' && !$('editSetSave').disabled) $('editSetSave').click(); };
+$('editSetSave').onclick = async () => {
+  const set = editedSet();
+  if (!set) return;
+  $('editSetSave').disabled = true;
+  const res = await askServer('set_rename', { id: set.id, name: $('editSetName').value });
+  if (!res?.ok) { paintEditSet(); return alert(res?.error || "Nomini o'zgartirib bo'lmadi"); }
+  set.name = res.name;
+  $('editSetName').value = res.name;
+  paintEditSet();
+  notice("✓ To'plam nomi o'zgardi");
+};
+async function deleteFromSet(list) {
+  const set = editedSet();
+  if (!set || !list.length) return;
+  const all = list.length >= set.stickers.length;
+  if (!confirm(all
+    ? `Hamma stiker o'chirilsa, "${set.name}" to'plamining o'zi ham o'chadi. Davom etamizmi?`
+    : `${list.length} ta stiker to'plamdan o'chirilsinmi? Do'stingizda ham yo'qoladi. Chatda yuborilganlari qoladi.`)) return;
+  const res = await askServer('set_remove', { id: set.id, stickers: list });
+  if (!res?.ok) return alert(res?.error || "O'chirib bo'lmadi");
+  notice(all ? "✓ To'plam o'chirildi" : `✓ ${list.length} ta stiker o'chirildi`);
+}
+$('editDel').onclick = () => deleteFromSet([...editing.picked]);
+// files: [{ name, get }] (get() -> Blob)
+async function addToSet(files) {
+  const set = editedSet();
+  if (!set) return;
+  const usable = files.filter((f) => okSetFile(f.name));
+  if (!usable.length) return alert("Stiker fayli topilmadi (.tgs, .webm, .webp, .png, .jpg, .gif)");
+  const room = MAX_SET_STICKERS - set.stickers.length;
+  if (room <= 0) return alert(`Bitta to'plamga ${MAX_SET_STICKERS} tagacha stiker sig'adi. Bu to'plam to'la.`);
+  const take = usable.slice(0, room);
+  let added = 0, next = 0, error = '';
+  while (next < take.length && !error) {
+    showBusy(`Qo'shilmoqda: ${next}/${take.length}`);
+    const batch = [];
+    let size = 0;
+    while (next < take.length && batch.length < BATCH_FILES && size < BATCH_BYTES) {
+      const f = take[next++];
+      try {
+        const file = await prepSetFile(f.name, await f.get());
+        if (file) { batch.push(file); size += file.bytes.byteLength; }
+      } catch { /* ochilmaydigan fayl hisobga olinmaydi */ }
+    }
+    if (!batch.length) continue;
+    const res = await askServer('set_add', { id: set.id, files: batch, more: next < take.length });
+    added += (res?.results || []).filter(Boolean).length;
+    if (!res?.ok || res.error) error = res?.error || "Qo'shib bo'lmadi";
+  }
+  hideBusy();
+  loadLibrary();
+  const left = files.length - added;
+  if (!left && !error) return notice(`✓ ${added} ta stiker qo'shildi`);
+  const why = error || (usable.length > room ? `Bitta to'plamga ${MAX_SET_STICKERS} tagacha stiker sig'adi` : "Turi yoki hajmi mos emas");
+  alert(`${added} ta stiker qo'shildi, ${left} tasi qo'shilmadi.\n${why}.`);
+}
+$('editAddFiles').onclick = () => $('editSetFile').click();
+$('editSetFile').onchange = () => {
+  const files = [...$('editSetFile').files].sort(byName);
+  $('editSetFile').value = '';
+  if (files.length) addToSet(files.map((f) => ({ name: f.name, get: async () => f })));
+};
+$('editAddMake').onclick = () => $('editSetPhoto').click();
+$('editSetPhoto').onchange = async () => {
+  const f = $('editSetPhoto').files[0];
+  $('editSetPhoto').value = '';
+  if (!f) return;
+  const data = await editSticker(f);
+  if (data) addToSet([{ name: data.startsWith('data:image/png') ? 'stiker.png' : 'stiker.webp', get: async () => (await fetch(data)).blob() }]);
+};
+
 // To'plamni suhbatga kartochka qilib yuboradi: do'st bir bosishda o'ziga qo'shadi
 function shareSetTo(set) {
   if (!set || set.id.startsWith('one:')) return;
@@ -3684,15 +3912,18 @@ function loadEditor() {
   }
   return editorLoad;
 }
-async function makeStickerFrom(source) {
-  let data = null;
+// Muharrirni ochadi; tayyor stikerni (data URL) qaytaradi, bekor qilinsa null
+async function editSticker(source) {
   try {
     await loadEditor();
-    data = await window.StickerEditor.open(source, { maxChars: MAX_STICKER_CHARS });
+    return await window.StickerEditor.open(source, { maxChars: MAX_STICKER_CHARS });
   } catch {
     alert("Stiker yasash oynasini ochib bo'lmadi. Internetni tekshirib, qayta urinib ko'ring.");
-    return;
+    return null;
   }
+}
+async function makeStickerFrom(source) {
+  const data = await editSticker(source);
   if (!data) return;
   await saveMyStickers([data, ...(await loadMyStickers())]);
   stickerTab = 'mine';

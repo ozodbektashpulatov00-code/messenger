@@ -93,6 +93,11 @@ Neon'ni ulash:
 
 ## Kalkulyator
 - Natijasi 2027 chiqadigan istalgan amal hisoblanganda (= bosilganda) suhbat ochiladi: masalan `2000+27`, `4054÷2`, `3000−973`. Faqat `2027` terib = bosish ochmaydi. Eski maxsus amal ham ishlaydi.
+- Suhbatni ochadigan amal tarixga hech qachon yozilmaydi (`opensChat`), "=" ikki marta bosilib ketsa ham suhbat ochiladi.
+- Imkoniyatlar: qavs, foiz (200+10% = 220), ± , jonli natija, tarix (oxirgi 100 ta, faqat shu qurilmada: `localStorage.calcHist`; misol yoki natijaga tegilsa qaytadi), nusxa olish, "=" ni takrorlash (5+3 = = → 11), f(x) tugmasida ilmiy panel (√, daraja, sin/cos/tan, ln/log, π, e, x!, Deg/Rad, 2nd) va xotira (M+, M−, MR, MC). Telefon yonboshlatilsa, ilmiy panel yonida turadi.
+- Hisob o'nlik sonlarda (BigInt, 50 xona) bajariladi: 0.1+0.2 = 0.3, 1÷3 = ×3 = 1. Butun natija 21 xonagacha to'liq, qolganlari 15 xona.
+- Kompyuterda: raqamlar, `+ - * / % ( ) ^ !`, Enter, Backspace, Esc (tozalash), Ctrl+C, Ctrl+V.
+- Misol ichida har bir funksiya bitta belgi bilan saqlanadi (`FN`: `s` = `sin(`), shuning uchun ⌫ uni butunlay o'chiradi.
 - Misoldagi raqamga tegilsa, kursor o'sha yerga qo'yiladi: ⌫ o'sha raqamni o'chiradi, yangi raqam o'sha yerga yoziladi. `calc.js` o'zgarsa, `index.html` va `sw.js` dagi `?v=` raqamini oshiring.
 - `public/calc.js`: tugma barmoq tekkan zahoti ishlaydi, titraydi; ⌫ ni bosib tursa hammasi tozalanadi; uzun misolda shrift kichrayadi.
 - `public/sw.js` (Service Worker): ilova fayllari telefonda saqlanadi, shuning uchun Render bepul tarifida server uxlab yotganda ham kalkulyator darhol ochiladi. Yangi versiya orqada yuklanadi va keyingi ochilishda ko'rinadi. Ilova fayllari ro'yxati o'zgarsa, `CACHE` nomini oshiring (`public/sw.js`).
@@ -107,8 +112,9 @@ Fayllar `library/<papka>/` ichida (`.tgs`, `.webm`, `.webp`). Server ularni `/li
 
 Foydalanuvchi ilovadagi **"＋ To'plam yuklash"** tugmasi bilan ham to'plam qo'sha oladi (bitta to'plamning `.tgs/.webm/.webp/.png` fayllarini tanlaydi, 120 tagacha, har biri 1 MB gacha). Ular `library/u…/` va `library/user-sets.json`da saqlanadi, egasi o'chira oladi.
 
-Stiker paneli (Telegram namunasida): yuqorida 🔍 qidiruv, ⭐ sevimlilar, 👤 mening stikerlarim, to'plamlar, ＋ yuklash va ⚙ to'plamlarni boshqarish. Stikerni bosib turish yoki o'ng tugma katta ko'rinishni ochadi (yuborish, sevimli, emoji biriktirish).
+Stiker paneli (Telegram namunasida): yuqorida 🔍 qidiruv, ⭐ sevimlilar, 👤 mening stikerlarim, to'plamlar, ＋ yuklash va ⚙ to'plamlarni boshqarish. Stikerni bosib turish yoki o'ng tugma katta ko'rinishni ochadi (yuborish, sevimli, emoji biriktirish). Bosib turgan barmoqni surganda ostidagi stiker katta ko'rinadi, qo'yib yuborilganda o'sha stikerning tugmalari chiqadi (`startSlide`, `slideTo`, `endSlide`).
 
+- **To'plamni tahrirlash (faqat egasi):** paneldagi ✏️ yoki ⚙ ro'yxatida to'plam nomi. Nomini o'zgartirish (`set_rename`), fayldan yoki rasmdan yasab stiker qo'shish (`set_add`, 120 tagacha), belgilab o'chirish (`set_remove`; hammasi o'chirilsa to'plam ham o'chadi). O'chirilgan stikerning raqami qayta berilmaydi (`next`). Chatda yuborilgan yoki fonda turgan stiker to'plamdan o'chirilsa ham fayli qoladi (`kept` yozuvi: `sent` — yuborilganlari, `files` — saqlab qolinganlari); to'plamning o'zi o'chirilganda ular ham o'chadi.
 - **Serverda saqlash:** sevimlilar, oxirgilar, to'plamlar tartibi/yashirilganlari va shaxsiy emojilar har foydalanuvchi uchun serverda (`s:<ism>` yozuvi) turadi, telefonda esa nusxasi (IndexedDB). Yangi telefonga kirganda o'zi tiklanadi, bir telefonda o'zgarsa boshqasiga ham keladi (`stk_get`, `stk_set`, `stk_changed`). O'zi yuklagan rasm-stikerlar bir marta, sha256 izi bilan saqlanadi (`sd:<iz>`, `stk_put`, `stk_data`); hech kimning ro'yxatida qolmagani o'chiriladi. «Mening stikerlarim» hajmi katta bo'lgani uchun hali faqat telefonda.
 - **Emoji:** stikerga emoji biriktiriladi. Tayyor to'plamlarda admin (`ADMINS`), o'z to'plamida egasi qo'ygani hammaga ko'rinadi (`stk_tag_shared`, `tags` yozuvi), boshqa hollarda faqat o'ziga. Xabar maydoniga bitta emoji yozilsa, mos stikerlar tepada chiqadi; 🔍 bo'limida emoji, so'z (kulgi, salom, rahmat...) yoki to'plam nomi bo'yicha qidiriladi.
 - **To'plam yuklash (＋):** 🗜 ZIP (ichidagi har papka — alohida to'plam; brauzerning o'zida ochiladi), 📂 papka tanlash (kompyuterda; har ichki papka — alohida to'plam) yoki 📁 fayllar (bitta to'plam). .jpg/.gif va 1 MB dan katta rasmlar webp ga aylantiriladi; 120 tadan ortig'i keyingi to'plamga o'tadi.
@@ -119,7 +125,7 @@ Stiker paneli (Telegram namunasida): yuqorida 🔍 qidiruv, ⭐ sevimlilar, 👤
 To'plamga ixtiyoriy icon maydoni berish mumkin.
 
 ## Socket hodisalari
-Klient → server: `register` (`name`, `password`, `pin` yoki `newPin`, `token`, `v: 2`), `open_direct`, `create_group`, `history`, `send_message`, `edit_message`, `mark_read`, `get_library`, `set_start`, `set_file`, `set_finish`, `set_delete`, `has_pack`, `save_pack`, `get_pack`, `call_invite`, `call_accept`, `call_reject`, `call_end`, `call_signal`.
+Klient → server: `register` (`name`, `password`, `pin` yoki `newPin`, `token`, `v: 2`), `open_direct`, `create_group`, `history`, `send_message`, `edit_message`, `mark_read`, `get_library`, `set_start`, `set_file`, `set_files`, `set_finish`, `set_delete`, `set_rename` (`id`, `name`), `set_add` (`id`, `files`, `more`), `set_remove` (`id`, `stickers`), `has_pack`, `save_pack`, `get_pack`, `call_invite`, `call_accept`, `call_reject`, `call_end`, `call_signal`.
 
 Klient → server (yangi): `history` (`{ chatId, limit, before | from | after | fromTime }`, javobda `more`, `newer`), `chat_pref` (`chatId`, `top`, `mute`), `delete_messages` (`chatId`, `ids`, `forAll`), `clear_chat` (`chatId`, `forAll`), `push_key`, `push_sub` (`sub`), `push_unsub` (`endpoint`), `logout`, `change_pin`, `reset_pin` (faqat ADMINS), `pin_message` (`msgId: null` — olib tashlash), `typing`, `delete_message`, `react`, `search`, `set_avatar`, `set_chat_bg`, `get_chat_bg`, `set_chat_avatar`, `call_resume`, `wp_add` (`chatId`, `image`), `wp_delete` (`chatId`, `id`).
 
