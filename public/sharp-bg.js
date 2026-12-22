@@ -208,7 +208,7 @@ void main(){
       gl.flush();
       inFlight++;
       const check = () => {
-        if (cur !== me || !r) return;
+        if (cur !== me || !r) return gl.deleteSync(sync);
         const ms = performance.now() - start;
         if (gl.getSyncParameter(sync, gl.SYNC_STATUS) !== gl.SIGNALED && ms < 1000) return requestAnimationFrame(check);
         gl.deleteSync(sync);

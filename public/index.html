@@ -887,7 +887,7 @@ if ('serviceWorker' in navigator) addEventListener('load', () => navigator.servi
     <input type="range" id="bgDim" min="0" max="85" step="5">
     <input type="file" id="bgFile" accept="image/*" hidden>
     <div id="wpBox">
-      <span class="lbl">🔁 Almashinadigan fon (har 10 daqiqada)</span>
+      <span class="lbl">🔁 Almashinadigan fon (har daqiqada)</span>
       <p class="hint" id="wpHint"></p>
       <div id="wpGrid"></div>
       <button id="wpAdd" class="gray">＋ Rasmlar qo'shish</button>
@@ -2880,6 +2880,7 @@ const cacheGone = (id, all) => cacheTx(['msgs', 'meta', 'gone'], (tx) => {
 async function onReady(res) {
   ready = true;
   showNet();
+  pruneWp().catch(() => {});
   syncPush();
   if (localStorage.getItem('cacheOwner') !== me) {
     if (localStorage.getItem('cacheOwner')) { await cacheClear(); await kvSet('chatList', []); localStorage.removeItem('myAvatar'); }
@@ -5075,12 +5076,19 @@ const MAX_BG_CHARS = 5900000; // server limiti 6000000 belgi (~4,3 MB fayl)
 const MAX_WP_CHARS = 5900000; // server limiti 6000000 belgi (~4,3 MB fayl)
 const sharedOf = (chatId) => (chatId && sharedBg[chatId]?.bg) || null;
 // Hozir ekrandagi fon: avval chat foni, bo'lmasa shaxsiy fon
-// Almashinadigan fon: rasmlar tartib bilan, har 10 daqiqada keyingisi. Raqam soatdan olinadi —
+// Almashinadigan fon: rasmlar tartib bilan, har daqiqada keyingisi. Raqam soatdan olinadi —
 // shuning uchun chatdagi hamma telefonda bir vaqtda bir xil rasm turadi.
-const WP_MS = 10 * 60 * 1000;
+const WP_MS = 60 * 1000;
 const wpIds = (chatId) => chatOf(chatId)?.wp || [];
 const wpUrl = (chatId, id) => `/lib/_wp/${encodeURIComponent(chatId)}/${id}`;
 const wpIndex = (n, at = Date.now()) => Math.floor(at / WP_MS) % n;
+// Telefonda saqlangan fon rasmlaridan (sw.js: fon-v1) ro'yxatda yo'qlari o'chiriladi, joy bo'shaydi
+async function pruneWp() {
+  if (!('caches' in window) || !(await caches.has('fon-v1'))) return;
+  const keep = new Set(chats.flatMap((c) => (c.wp || []).map((id) => new URL(wpUrl(c.id, id), location.origin).href)));
+  const cache = await caches.open('fon-v1');
+  for (const k of await cache.keys()) if (!keep.has(k.url)) await cache.delete(k);
+}
 // To'plam foni: stikerlar navbat bilan har daqiqada (soatdan hisoblanadi — hammada bir xil stiker)
 const STK_MS = 60 * 1000;
 function setSticker(setId, at = Date.now()) {
@@ -5133,7 +5141,7 @@ function sharpenFx(el) {
   if (el.tagName !== 'VIDEO' && el.tagName !== 'IMG') return;
   sharpLoad ||= new Promise((resolve, reject) => {
     const sc = document.createElement('script');
-    sc.src = '/sharp-bg.js?v=2';
+    sc.src = '/sharp-bg.js?v=3';
     sc.onload = resolve;
     sc.onerror = () => { sharpLoad = null; sc.remove(); reject(new Error('sharp-bg')); };
     document.head.appendChild(sc);
@@ -5146,12 +5154,23 @@ function placeFx() {
   fx.style.height = m.offsetHeight + 'px';
 }
 new ResizeObserver(() => { if (!$('bgFx').hidden) placeFx(); }).observe($('messages'));
+// Fon har daqiqada almashadi: ketayotgan video xotira va dekoderni darhol bo'shatsin
+function freeFxVideo() {
+  const old = $('bgFx').querySelector('video');
+  if (!old) return;
+  videoObserver.unobserve(old);
+  watchedVideos.delete(old);
+  old.onerror = null;
+  old.pause();
+  old.removeAttribute('src');
+  old.load();
+}
 function paintFx(v) {
   const fx = $('bgFx'), on = (v.id === 'stk' || v.id === 'stkset') && !!v.sticker && !!currentChat;
   $('messages').classList.toggle('fx', on);
   fx.hidden = !on;
   if (!on) {
-    if (fxSrc) { fx.innerHTML = ''; fxSrc = null; sweepAnims(); }
+    if (fxSrc) { freeFxVideo(); fx.innerHTML = ''; fxSrc = null; sweepAnims(); }
     return;
   }
   fx.style.setProperty('--veil', `color-mix(in srgb,var(--bg) ${v.dim}%,transparent)`);
@@ -5159,6 +5178,7 @@ function paintFx(v) {
   $('messages').style.removeProperty('--veil');
   placeFx();
   if (fxSrc === v.sticker) return;
+  freeFxVideo();
   fx.innerHTML = '';
   sweepAnims();
   fxSrc = v.sticker;
@@ -5201,6 +5221,7 @@ socket.on('chat_wp', ({ chatId, wp, by }) => {
   if (!c) return;
   c.wp = wp;
   saveChatList();
+  pruneWp().catch(() => {});
   if (chatId !== currentChat) return;
   paintBg();
   if ($('setupBox').style.display === 'flex') renderSetup();
@@ -5298,8 +5319,8 @@ function renderSetup() {
     alb.onclick = () => (ids.length ? saveBg({ id: 'album' }) : $('wpFile').click());
     list.appendChild(alb);
     $('wpHint').textContent = ids.length
-      ? `${ids.length} ta rasm. Navbat bilan har 10 daqiqada almashadi va bu chatdagi hammaga ko'rinadi.${v.id === 'album' ? '' : ' Yoqish uchun yuqoridagi 🔁 ni bosing.'}`
-      : "Galereyadan bir nechta rasm tanlang. Ular navbat bilan har 10 daqiqada almashadi va bu chatdagi hammaga ko'rinadi.";
+      ? `${ids.length} ta rasm. Navbat bilan har daqiqada almashadi va bu chatdagi hammaga ko'rinadi.${v.id === 'album' ? '' : ' Yoqish uchun yuqoridagi 🔁 ni bosing.'}`
+      : "Galereyadan bir nechta rasm tanlang. Ular navbat bilan har daqiqada almashadi va bu chatdagi hammaga ko'rinadi.";
     const grid = $('wpGrid');
     grid.innerHTML = '';
     const now = ids.length ? wpIndex(ids.length) : -1;
