@@ -158,7 +158,7 @@ Server → klient: `chat_prefs` (`tops`, `mutes`), `chat_cleared` (`chatId`, `at
 | DATABASE_URL_2, DATABASE_URL_3, ... (yoki DATABASE_URLS) | Qo'shimcha bepul bazalar: asosiy baza to'la boshlasa, yangi fayllar shularga yoziladi |
 | DB_LIMIT_MB | Har bir bazaning hajmi (MB), odatda 1024 |
 | ADMINS | Boshqalarning PIN kodini bekor qila oladiganlar (vergul bilan ismlar) |
-| VIDEO_URL | "🔞 Videolar" tugmasi ochadigan havola (https). Bo'sh bo'lsa tugma chiqmaydi |
+| VIDEO_URL | "🔞 Videolar" tugmasi ochadigan havola (https). Bo'sh bo'lsa tugma chiqmaydi. Android Chrome'da telefonning o'z brauzeri (Mi Browser, Samsung Internet va boshqalar) taklif qilinadi, u bo'lmasa sayt Chrome'da ochiladi; APK telefonda tanlangan asosiy brauzerni ochadi |
 | VIDEO_USERS | Ixtiyoriy: tugma kimlarga ko'rinadi (vergul bilan ismlar). Bo'sh bo'lsa — hammaga |
 | CF_TURN_KEY_ID, CF_TURN_API_TOKEN | Cloudflare TURN (qo'ng'iroq mobil internetda ulanishi uchun) |
 | TURN_URL, TURN_USERNAME, TURN_CREDENTIAL | Boshqa TURN server |
