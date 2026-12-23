@@ -566,6 +566,12 @@ button{border-radius:10px}
   #composer .icon-btn,#composer .field .icon-btn{width:40px!important}
   #composer #sendBtn{width:48px!important;margin-left:0}
 }
+/* Emoji, rasm, video va ovoz tugmalari 50% katta (belgi 22 -> 33, qisqich 24 -> 36 px); qolganlari o'rtada tursin deb 6 px chetlangan */
+#composer #emojiBtn,#composer #attachBtn,#composer #vnBtn,#composer #micBtn{width:48px!important;height:60px!important}
+#emojiBtn>.ic,#vnBtn>.ic,#micBtn>.ic{width:33px;height:33px}
+#attachBtn::after{width:36px;height:36px}
+#composer #input,#composer #stickerBtn,#composer #sendBtn,#recBar{margin-top:6px;margin-bottom:6px}
+#downBtn{bottom:calc(88px + env(safe-area-inset-bottom))}
 
 /* --- Guruh boshqaruvi --- */
 .sys{align-self:center;max-width:88%;margin:5px 0;padding:4px 12px;border-radius:13px;background:color-mix(in srgb,#000 30%,transparent);color:#fff;font-size:13px;line-height:1.35;text-align:center;overflow-wrap:anywhere}
