@@ -3202,6 +3202,29 @@ function togglePanel(id) {
   return true;
 }
 $('emojiBtn').onclick = () => togglePanel('emojiPanel');
+// Telefonda emoji ochiqligida yozish maydoniga bosilsa, uning o'rniga klaviatura chiqadi. Panel klaviatura
+// ekranni qisqartirgan paytda yopiladi: oldinroq yopilsa yozish qatori pastga tushib-chiqadi, yopilmasa tepaga suriladi
+let kbTimer = 0;
+function emojiToKeyboard() {
+  if (canHover || kbTimer || !$('emojiPanel').classList.contains('open')) return;
+  const vv = window.visualViewport;
+  const h0 = vv ? vv.height : 0;
+  const box = $('messages');
+  const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+  const done = () => {
+    clearTimeout(kbTimer);
+    kbTimer = 0;
+    if (vv) vv.removeEventListener('resize', onResize);
+    if (document.activeElement !== $('input') || !$('emojiPanel').classList.contains('open')) return;
+    closePanels();
+    if (atEnd) box.scrollTop = box.scrollHeight;
+  };
+  const onResize = () => { if (vv.height < h0 - 60) done(); };
+  if (vv) vv.addEventListener('resize', onResize);
+  kbTimer = setTimeout(done, 800); // klaviatura ekranni qisqartirmasa ham (suzuvchi yoki tashqi klaviatura) panel yopilsin
+}
+$('input').addEventListener('focus', emojiToKeyboard);
+$('input').addEventListener('click', emojiToKeyboard);
 
 // ---------- Stiker paneli ----------
 const MAX_RECENT = 32;
