@@ -1198,7 +1198,25 @@ async function iceServers() {
   return STUN;
 }
 
+// Buzuq so'rov (null, noto'g'ri tur, javobsiz) serverni hamma uchun qulatmasin: xato shu so'rovning o'zida qoladi va rad
+// etiladi. Hamma hodisalar, jumladan groups.js dagilar ham, shu o'ram orqali ulanadi.
+let badAt = 0; // jurnal buzuq so'rovlarga to'lib ketmasin
+function guardSocket(socket) {
+  const on = socket.on.bind(socket);
+  socket.on = (ev, fn) => on(ev, async (...args) => {
+    const last = args.at(-1), ack = typeof last === 'function' ? last : null;
+    const [data] = ack ? args.slice(0, -1) : args;
+    try { await fn(data ?? undefined, ...(ack ? [ack] : [])); } catch (err) {
+      if (Date.now() - badAt > 1000) { badAt = Date.now(); console.error(`So'rov bajarilmadi (${ev}):`, err); }
+      ack?.({ ok: false, error: "So'rovni bajarib bo'lmadi" });
+    }
+  });
+}
+// Kutilmagan joyda ushlanmay qolgan xato (masalan, fayl so'rovida) ham serverni to'xtatmasin
+process.on('unhandledRejection', (err) => console.error('Ushlanmagan xato:', err));
+
 io.on('connection', (socket) => {
+  guardSocket(socket);
   socket.emit('app_version', APP_VERSION); // kalkulyator ekranida turgan (hali kirmagan) telefon ham bilsin
   let me = null;
   let wrongTries = 0;
