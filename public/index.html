@@ -5090,21 +5090,35 @@ async function installPack(p, btn) {
 
 // ---------- Ovozli xabar: bir bosishda boshlanadi, keyin yuboriladi yoki o'chiriladi ----------
 const MAX_VOICE_SEC = 300;
-const pickMime = (types) => types.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+// MP4 yozolmagan telefon keyingi safar WebM yozadi
+const noMp4 = () => { try { return localStorage.getItem('noMp4') === '1'; } catch { return false; } };
+const pickMime = (types) => types.find((t) => !(noMp4() && t.includes('mp4')) && MediaRecorder.isTypeSupported(t)) || '';
+function recFailed(mime, reason) {
+  if (String(mime).includes('mp4')) { try { localStorage.setItem('noMp4', '1'); } catch { /* xotira yopiq */ } }
+  alert(`Yozib bo'lmadi (${reason || "bo'sh yozuv"}). Yana bir marta yozib ko'ring.`);
+}
 let recState = null;
 async function startRec() {
-  if (!currentChat || recState) return;
+  if (!currentChat || recState || call) return;
   const chatId = currentChat;
   recState = { pending: true };
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
   catch { recState = null; return alert("Mikrofonga ruxsat bering: brauzer manzil qatoridagi belgini bosib, mikrofonni yoqing."); }
-  if (currentChat !== chatId) { recState = null; stream.getTracks().forEach((t) => t.stop()); return; }
+  if (currentChat !== chatId || call || incoming) { recState = null; stream.getTracks().forEach((t) => t.stop()); return; } // boshqa chat ochildi yoki qo'ng'iroq keldi
   const mimeType = pickMime(['audio/mp4;codecs=mp4a.40.2', 'audio/webm;codecs=opus', 'audio/mp4', 'audio/webm']);
-  const rec = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 48000 });
   const chunks = [];
-  rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-  rec.start(1000);
+  let rec;
+  try {
+    rec = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 48000 });
+    rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+    rec.onerror = (e) => { if (recState?.rec === rec) { finishRec(true); recFailed(mimeType, e.error?.name); } };
+    rec.start(1000);
+  } catch (err) {
+    recState = null;
+    stream.getTracks().forEach((t) => t.stop());
+    return recFailed(mimeType, err.name);
+  }
   const start = Date.now();
   const tick = () => {
     const sec = (Date.now() - start) / 1000;
@@ -5127,9 +5141,11 @@ function finishRec(cancel) {
     r.stream.getTracks().forEach((t) => t.stop());
     if (cancel || duration < 0.6) return;
     const blob = new Blob(r.chunks, { type: (r.rec.mimeType || 'audio/webm').split(';')[0] });
+    if (blob.size < 1000) { if (duration >= 1) recFailed(r.rec.mimeType || blob.type); return; } // shoshib bosilgani xato emas
     sendTo(r.chatId, { kind: 'voice', audio: await readAsDataURL(blob), duration });
   };
-  r.rec.stop();
+  if (r.rec.state === 'inactive') r.rec.onstop(); else r.rec.stop();
+  if (cancel) r.stream.getTracks().forEach((t) => t.stop()); // mikrofon darhol bo'shaydi: qo'ng'iroqqa kerak bo'lishi mumkin
 }
 $('micBtn').onclick = startRec;
 $('recSend').onclick = () => finishRec(false);
@@ -5194,7 +5210,7 @@ function closeVNote(c) {
   $('vnPreview').srcObject = null;
 }
 async function startVNote() {
-  if (!currentChat || vctx) return;
+  if (!currentChat || vctx || call) return;
   const chatId = currentChat, wait = vctx = { pending: true }; // kamera ochilguncha yana bosilsa, qayta so'ralmasin
   let stream;
   try {
@@ -5204,7 +5220,7 @@ async function startVNote() {
     vctx = null;
     return alert("Kamera va mikrofon ruxsati kerak (sayt HTTPS bo'lishi kerak)");
   }
-  if (vctx !== wait || currentChat !== chatId) { // qulflandi yoki boshqa chatga o'tildi: video begona chatga ketmasin
+  if (vctx !== wait || currentChat !== chatId || call || incoming) { // qulflandi, boshqa chatga o'tildi yoki qo'ng'iroq keldi
     if (vctx === wait) vctx = null;
     return stream.getTracks().forEach((t) => t.stop());
   }
@@ -5233,20 +5249,21 @@ async function startVNote() {
     const mimeType = pickVideoMime();
     c.rec = new MediaRecorder(c.out || stream, { ...(mimeType ? { mimeType } : {}), videoBitsPerSecond: 600000 });
     c.rec.ondataavailable = (e) => e.data.size && c.chunks.push(e.data);
+    c.rec.onerror = (e) => { if (vctx === c) { c.cancelled = true; closeVNote(c); recFailed(mimeType, e.error?.name); } };
     c.rec.onstop = () => {
+      if (c.cancelled) return; // bekor qilgan joyning o'zi yopgan
       const duration = (Date.now() - c.start) / 1000;
       closeVNote(c);
-      if (c.cancelled) return;
       const blob = new Blob(c.chunks, { type: (c.rec.mimeType || 'video/webm').split(';')[0] });
-      if (blob.size < 1000) return;
+      if (blob.size < 1000) { if (duration >= 1) recFailed(c.rec.mimeType || blob.type); return; } // shoshib bosilgani xato emas
       const reader = new FileReader();
       reader.onload = () => sendTo(c.chatId, { kind: 'vnote', video: reader.result, duration }, c.replyTo);
       reader.readAsDataURL(blob);
     };
     c.rec.start();
-  } catch {
+  } catch (err) {
     closeVNote(c);
-    return alert("Video xabarni yozib bo'lmadi");
+    return recFailed(pickVideoMime(), err.name);
   }
   c.start = Date.now();
   vtimer = setInterval(() => {
@@ -5262,6 +5279,7 @@ function finishVNote(cancel) {
   if (c.rec.state !== 'recording') return;
   c.cancelled = cancel;
   c.rec.stop();
+  if (cancel) closeVNote(c); // kamera darhol bo'shaydi: qo'ng'iroqqa javob berilgan bo'lsa, unga kerak
 }
 // Old va orqa kamera: yozuv davom etaveradi
 async function openVnCam(video) {
@@ -5352,8 +5370,14 @@ const iceFor = () => Promise.race([emitAsync('get_ice', null), new Promise((r) =
   .then((ice) => (Array.isArray(ice) && ice.length ? ice : [{ urls: 'stun:stun.l.google.com:19302' }]));
 const AUDIO = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
 async function openCall(name, video, caller) {
+  // Yozib turilgan ovoz yoki video xabar bekor bo'ladi: aks holda suhbat ham yozilib, chatga o'zi ketib qolardi
+  if (recState || vctx) notice("⏹ Yozilayotgan xabar to'xtatildi, yuborilmadi");
+  const camBusy = video && !!vctx?.stream;
+  finishRec(true);
+  finishVNote(true);
   peerName = name;
   call = { video, caller, facing: 'user', ice: iceFor() };
+  if (camBusy) await new Promise((ok) => setTimeout(ok, 300)); // telefon yozuvdagi kamerani bo'shatib ulgursin
   try {
     localStream = await navigator.mediaDevices.getUserMedia({ audio: AUDIO, video: video ? camWanted('user') : false });
   } catch (err) {
@@ -5446,6 +5470,7 @@ async function startCall(video) {
   const c = chatOf(currentChat);
   if (!c || c.type !== 'direct') return;
   if (call) return alert("Qo'ng'iroq allaqachon ochiq");
+  if (recState?.rec && !confirm("Ovozli xabar yozilyapti. Qo'ng'iroq boshlansa, u o'chadi. Davom etasizmi?")) return;
   try { if (!(await openCall(chatTitle(c), video, true))) return; }
   catch { cleanupCall(); return alert(video ? 'Kamera va mikrofonga ruxsat bering.' : 'Mikrofonga ruxsat bering.'); }
   setCallStatus('Chaqirilmoqda...');

@@ -32,8 +32,8 @@ Bu bepul tunnel manzili har safar o'zgaradi. Doimiy manzil uchun xosting (Render
 - Chatda kun belgilari (Bugun, Kecha, 5-dekabr); ↓ tugmasi oxirgi xabarlarga qaytaradi
 - Matn (ko'p qatorli: Shift+Enter), javob (reply), tahrirlash, o'qildi belgisi (✓ / ✓✓)
 - Emoji; stikerlar: rasm, animatsiyali `.tgs`, video `.webm`; tayyor to'plamlar; o'z guruhlarim; stikerni bosganda to'plam ochiladi
-- Ovozli xabar, dumaloq video xabar, galereyadan rasm va video (video 480px gacha kichraytiriladi, 60 soniya)
-- Ovozli va video qo'ng'iroq (faqat shaxsiy chatda). 45 soniyada javob bo'lmasa tugaydi; gaplashayotganda internet uzilsa, 15 soniya kutadi va ulanish qaytsa davom etadi; kamera ochilmasa ovozli davom etadi; telefon ovozni o'zi yoqmasa "🔊 Ovozni yoqish" tugmasi chiqadi; 40 soniyada ulanmasa sababi aytiladi
+- Ovozli xabar, dumaloq video xabar, galereyadan rasm va video (video 480px gacha kichraytiriladi, 60 soniya). MP4 yozolmagan telefon keyingi safar WebM yozadi (`noMp4`)
+- Ovozli va video qo'ng'iroq (faqat shaxsiy chatda). 45 soniyada javob bo'lmasa tugaydi; gaplashayotganda internet uzilsa, 15 soniya kutadi va ulanish qaytsa davom etadi; kamera ochilmasa ovozli davom etadi; telefon ovozni o'zi yoqmasa "🔊 Ovozni yoqish" tugmasi chiqadi; 40 soniyada ulanmasa sababi aytiladi; qo'ng'iroq boshlansa yoki unga javob berilsa, yozilayotgan ovozli yoki video xabar bekor bo'ladi (suhbat yozilib ketmasin); kamera o'chirilgan bo'lsa, old/orqa kamera almashganda ham o'chiq qoladi
 - Qo'ng'iroq tarixi chatda: "📞 Chiquvchi qo'ng'iroq · 2:31", "O'tkazib yuborilgan qo'ng'iroq" (yozuvni faqat server yaratadi, `kind: 'call'`); yozuvni bosib qayta qo'ng'iroq qilish mumkin
 - Dumaloq video yozishda chapdagi 🔄 tugmasi old va orqa kamerani almashtiradi, yozuv va ovoz uzilmaydi (`flipVNote`): kamera kadrlari canvas'ga chiziladi va canvas yoziladi, chunki `MediaRecorder` trek almashsa to'xtaydi. Bitta kamerali qurilmada tugma chiqmaydi
 - Dumaloq video yozishda ⚡ tugmasi: ekran oppoq bo'lib, qorong'ida yuzni yoritadi (`setVnLight`; APK'da `AndroidApp.light` yorqinlikni ham oshiradi)
