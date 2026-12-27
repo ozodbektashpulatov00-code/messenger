@@ -1200,7 +1200,7 @@ function lockNow(by, done) {
   if (locked) return done?.();
   locked = true;
   try { // yozib, yubormagan matni o'sha chatga qaytib kirganda joyida turadi
-    const { chat, text } = me ? keepPlace() : {};
+    const { chat, text } = me ? placeNow() : {};
     if (chat && text?.trim()) localStorage.setItem('lockDraft', JSON.stringify({ me, chat, text }));
     if (by === 'admin') localStorage.setItem('lockNote', '1');
   } catch { /* joy yo'q */ }
@@ -1710,20 +1710,42 @@ function toLatest(chatId = currentChat) {
 }
 $('downBtn').onclick = () => toLatest();
 // Serverdan kelgan tarixni qo'yadi (chat ochilganda va qayta ulanganda)
-function setHistory(chatId, res) {
-  messages[chatId] = res.messages || [];
+function setHistory(chatId, res, had) {
+  const list = res.messages || [];
+  if (had && !res.newer) { // so'rov yo'lda turganda kelgan yangi xabar javobda bo'lmasligi mumkin: tushib qolmasin
+    const got = new Set(list.map((m) => m.id)), last = list.at(-1)?.time || 0;
+    list.push(...(messages[chatId] || []).filter((m) => !had.has(m.id) && !got.has(m.id) && m.time >= last));
+  }
+  messages[chatId] = list;
   older[chatId] = { more: !!res.more, newer: !!res.newer, busy: null };
   cacheMsgs(messages[chatId]);
 }
 // Ochiq chatni qayta oladi: tepaga surib yuklangan eski xabarlar ham, turgan joyi ham saqlanadi
+const msgIds = (chatId) => new Set((messages[chatId] || []).map((m) => m.id));
 function reloadHistory(chatId) {
   if (older[chatId]?.newer) return; // eski joyni o'qiyapti: pastga qaytganda yangilanadi
-  const have = messages[chatId] || [];
-  const more = have.length > PAGE ? { fromTime: have[0].time } : {};
+  const have = messages[chatId] || [], had = msgIds(chatId);
+  const more = have.length > PAGE || (have.length && !stickEnd) ? { fromTime: have[0].time } : {};
+  // Fayllar solishtirilmaydi: jonli kelgan rasmda faylning o'zi, tarixda esa manzili turadi
+  const sig = () => JSON.stringify(messages[chatId], (k, v) => (['image', 'video', 'audio'].includes(k) ? 0 : v));
   socket.emit('history', { chatId, limit: PAGE, ...more }, (h) => {
     if (!h.ok || chatId !== currentChat) return;
-    setHistory(chatId, h);
-    keepPlace(() => renderMessages());
+    const box = $('messages'), was = sig();
+    setHistory(chatId, h, had);
+    // Yangilik bo'lmasa qayta chizilmaydi: stikerlar miltillamasin
+    if (sig() !== was || box.querySelectorAll(':scope > [data-id]:not(.pending)').length !== messages[chatId].length) {
+      // Tinglanayotgan (yoki yarmida to'xtatilgan) ovoz va video joyida qoladi
+      const keep = [...box.querySelectorAll('.voice audio,video.vnote,video.vid')].filter((v) => !v.paused || (v.currentTime > 0 && !v.ended)).map((v) => v.closest('.msg'));
+      keepPlace(() => {
+        renderMessages(false);
+        for (const el of keep) {
+          const fresh = msgNode(el.dataset.id);
+          if (!fresh) continue;
+          el.querySelector(':scope > .time').replaceWith(fresh.querySelector(':scope > .time')); // ✓✓ yangisi
+          fresh.replaceWith(el);
+        }
+      });
+    }
     markReadNow();
   });
 }
@@ -1767,10 +1789,12 @@ function openChat(id, focusId = null, then) {
   $('messages').innerHTML = '';
   $('downBtn').hidden = true;
   stickEnd = true;
+  delete older[id]; // javob kelguncha bo'sh ekranga eski xabarlar yuklanmasin
+  const had = msgIds(id);
   socket.emit('history', { chatId: id, limit: PAGE, ...(focusId ? { from: focusId } : {}) }, (res) => {
     if (id !== currentChat) return;
     if (!res.ok && res.error) notice(res.error);
-    setHistory(id, res);
+    setHistory(id, res, had);
     renderMessages();
     if (!res.newer) markReadNow();
     if (focusId) focusMsg(focusId);
@@ -2213,7 +2237,8 @@ function renderMessages(end = true) {
   const box = $('messages');
   const list = messages[currentChat] || [];
   box.replaceChildren(msgNodes(list));
-  outbox.filter((o) => o.chatId === currentChat).forEach((o) => box.appendChild(msgEl(pendingMsg(o))));
+  // Serverga yetib borgan, lekin javobi yo'lda yo'qolgan xabar ikki marta ko'rinmasin
+  outbox.filter((o) => o.chatId === currentChat && !list.some((m) => m.cid === o.cid)).forEach((o) => box.appendChild(msgEl(pendingMsg(o))));
   sweepAnims();
   if (selIds) paintPick();
   if (end) toEnd();
@@ -6265,12 +6290,12 @@ function reloadToNew() {
   if (Date.now() - (tried[gotVer] || 0) < 600000) { updNext = Date.now() + 60000; return; }
   try {
     sessionStorage.setItem('updTried', JSON.stringify({ ...tried, [gotVer]: Date.now() }));
-    if (!$('calc')) sessionStorage.setItem('resume', JSON.stringify({ at: Date.now(), opened: openedAt, touch: Math.max(lastTouch, activeAt), ...(me ? keepPlace() : {}) }));
+    if (!$('calc')) sessionStorage.setItem('resume', JSON.stringify({ at: Date.now(), opened: openedAt, touch: Math.max(lastTouch, activeAt), ...(me ? placeNow() : {}) }));
   } catch { newVer = null; return; } // belgi qo'yib bo'lmasa, odam chatdan chiqib qolmasin
   location.reload();
 }
 // Qayerda turgani va yozib ulgurgani
-function keepPlace() {
+function placeNow() {
   const edit = mode?.type === 'edit';
   const box = $('messages').getBoundingClientRect(), mid = box.top + box.height / 2;
   const seen = !currentChat || stickEnd ? null // tepaga surib, eski xabarlarni o'qiyotgan bo'lsa: ekran o'rtasidagi xabar
