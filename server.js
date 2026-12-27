@@ -442,7 +442,7 @@ function deleteStickerFile(p) {
 const users = new Map();    // name -> { name, lastSeen, avatar }
 const devices = new Map();  // name -> Map(socketId -> ekranda turibdimi); bir ism bir nechta qurilmada ochiq bo'lishi mumkin
 const chats = new Map();    // chatId -> { id, type, name, members:Set, messages:[] }
-const inCall = new Map();   // name -> { peer, sid }; sid — qo'ng'iroqdagi qurilma (javob berilguncha null)
+const inCall = new Map();   // name -> { peer, sid, call, lost }; sid — qo'ng'iroqdagi qurilma (javob berilguncha null), lost — uzilgan, qaytishi kutilmoqda
 
 const goneChats = new Map(); // o'chirilgan guruh id -> { at, clean }; clean — bazadagi xabar va fayllari ham o'chirib bo'lingan
 const gone = new Map();     // hamma uchun o'chirilgan xabar id -> vaqt (tiklanib qolmasin)
@@ -1039,7 +1039,36 @@ function endCall(a, b, reason = 'end') {
   if (!call || call.done) return;
   call.done = true;
   clearTimeout(call.ring);
-  logCall(call, call.acceptedAt ? 'done' : reason === 'reject' ? 'rejected' : 'missed');
+  endedAt.set(directId(a, b), Date.now());
+  if (!call.unsure) logCall(call, call.acceptedAt ? 'done' : reason === 'reject' ? 'rejected' : 'missed');
+}
+
+// Gaplashayotgan qurilma uzildi: biroz kutamiz, qaytsa (call_resume) qo'ng'iroq davom etadi
+function holdCall(name, mine) {
+  mine.lost = true;
+  clearTimeout(mine.resume);
+  mine.resume = setTimeout(() => {
+    if (inCall.get(name) !== mine) return;
+    emitCall(mine.peer, 'call_ended', { from: name, reason: 'lost' });
+    endCall(name, mine.peer, 'lost');
+  }, RESUME_MS);
+}
+// Server yangilanganda bu ro'yxat yo'qoladi, suhbat esa telefonlar orasida to'g'ridan-to'g'ri ketaveradi. Birinchi qaytgan
+// telefon yozuvni tiklaydi, ikkinchisi RESUME_MS ichida qaytib tasdiqlaydi (tasdiqlanmagani tarixga yozilmaydi).
+// Render eski serverni yangisi ishga tushgandan 60 soniya keyin o'chiradi: telefonlar shundan keyin keladi.
+let upAt = Infinity; // server ulanish qabul qila boshlagan vaqt
+const RESTORE_MS = 5 * 60000;
+const endedAt = new Map(); // juftlik -> oxirgi qo'ng'irog'i tugagan vaqt: tugagan suhbat kech qaytgan telefon tufayli "tirilmasin"
+function restoreCall(name, peer, { caller, video, sec } = {}) {
+  const now = Date.now(), dur = Math.round(Number(sec)) * 1000, acceptedAt = now - dur;
+  if (!(dur >= 0 && dur < 86400000) || now - upAt > RESTORE_MS || endedAt.get(directId(name, peer)) >= acceptedAt - 2000) return null;
+  if (peer === name || !users.has(peer) || inCall.has(peer)) return null;
+  const call = { from: caller ? name : peer, to: caller ? peer : name, video: !!video, at: acceptedAt, acceptedAt, unsure: name };
+  const mine = { peer, sid: null, call, lost: true }, other = { peer: name, sid: null, call };
+  inCall.set(name, mine);
+  inCall.set(peer, other);
+  holdCall(peer, other);
+  return mine;
 }
 
 const callText = (m) => `${m.video ? '📹' : '📞'} ${m.status === 'missed' ? "O'tkazib yuborilgan qo'ng'iroq"
@@ -2167,6 +2196,11 @@ io.on('connection', (socket) => {
       logCall({ from: me, to, video }, 'missed'); // oflayn bo'lsa ham, kirganda kim qo'ng'iroq qilganini ko'radi
       return ack({ ok: false, error: 'Foydalanuvchi hozir oflayn' });
     }
+    const old = inCall.get(me);
+    if (old?.lost) { // ilovasi qayta ochilgan: uzilib qolgan eski qo'ng'iroq yangisiga xalaqit bermasin
+      emitCall(old.peer, 'call_ended', { from: me, reason: 'lost' });
+      endCall(me, old.peer, 'lost');
+    }
     if (inCall.has(me) || inCall.has(to)) return ack({ ok: false, error: 'Chiziq band' });
     const call = { from: me, to, video: !!video, at: Date.now() };
     inCall.set(me, { peer: to, sid: socket.id, call });
@@ -2196,20 +2230,32 @@ io.on('connection', (socket) => {
     for (const sid of socketsOf(me)) if (sid !== socket.id) io.to(sid).emit('call_taken');
     endCall(me, to, 'reject');
   });
-  socket.on('call_end', ({ to } = {}) => {
+  // Tarmoq almashganda (Wi-Fi -> mobil) telefon yangi ulanish bilan keladi, eskisi o'lganini esa server bir daqiqagacha
+  // bilmaydi. Kaliti (token) bir xil bo'lsa — o'sha telefon. Faqat yangiroq ulanish eskisining o'rnini oladi: o'lik ulanishda
+  // qolib ketgan kechikkan so'rov suhbatni tortib olmasin.
+  const issued = (sid) => io.sockets.sockets.get(sid)?.handshake.issued || 0;
+  const sameDevice = (mine) => mine.lost || mine.sid === socket.id
+    || (!!mine.sid && sockTok.get(mine.sid) === myToken && socket.handshake.issued > issued(mine.sid));
+  socket.on('call_end', ({ to, ago } = {}) => {
     const mine = inCall.get(me);
-    if (!me || mine?.peer !== to || (mine.sid && mine.sid !== socket.id && !mine.lost)) return;
+    if (!me || mine?.peer !== to || (mine.sid && !sameDevice(mine))) return;
+    if (ago >= 0 && mine.call.at > Date.now() - ago) return; // go'shak aloqa yo'q paytda bosilgan, bu esa undan keyingi yangi qo'ng'iroq
     emitCall(to, 'call_ended', { from: me });
+    if (!mine.sid) for (const sid of socketsOf(me)) if (sid !== socket.id) io.to(sid).emit('call_taken'); // boshqa qurilmasi jiringlab qolmasin
     endCall(me, to);
   });
-  // Internet uzilib, qayta ulangan qurilma qo'ng'iroqni davom ettiradi
-  socket.on('call_resume', ({ to } = {}, ack = () => {}) => {
-    const mine = inCall.get(me);
-    if (!me || mine?.peer !== to || !mine.lost) return ack({ ok: false });
-    clearTimeout(mine.resume);
-    mine.lost = false;
-    mine.sid = socket.id;
-    emitCall(to, 'call_peer_back', { from: me });
+  // Qayta ulangan qurilma qo'ng'iroqni davom ettiradi: internet uzilgan, tarmoq almashgan yoki server qayta yongan
+  socket.on('call_resume', ({ to, ...info } = {}, ack = () => {}) => {
+    if (!me || typeof to !== 'string') return ack({ ok: false });
+    const known = inCall.get(me), mine = known || restoreCall(me, to, info);
+    if (mine?.peer !== to || !mine.call.acceptedAt || !sameDevice(mine)) return ack({ ok: false });
+    if (known && known.call.unsure !== me) known.call.unsure = null; // ikkinchi telefon tasdiqladi
+    if (mine.sid !== socket.id || mine.lost) {
+      clearTimeout(mine.resume);
+      mine.lost = false;
+      mine.sid = socket.id;
+      emitCall(to, 'call_peer_back', { from: me });
+    }
     ack({ ok: true });
   });
   socket.on('call_signal', ({ to, data } = {}) => {
@@ -2232,16 +2278,9 @@ io.on('connection', (socket) => {
     scheduleSave();
     const callNow = inCall.get(me);
     if (callNow?.sid === socket.id && callNow.call.acceptedAt) {
-      // Gaplashayotgan qurilma uzildi: biroz kutamiz, internet qaytsa qo'ng'iroq davom etadi
-      callNow.lost = true;
       emitCall(callNow.peer, 'call_peer_lost', { from: me });
-      const peer = callNow.peer;
-      callNow.resume = setTimeout(() => {
-        if (inCall.get(me) !== callNow) return;
-        emitCall(peer, 'call_ended', { from: me, reason: 'lost' });
-        endCall(me, peer, 'lost');
-      }, RESUME_MS);
-    } else if (callNow && (callNow.sid === socket.id || (!callNow.sid && !devices.has(me)))) {
+      holdCall(me, callNow);
+    } else if (callNow && !callNow.lost && (callNow.sid === socket.id || (!callNow.sid && !devices.has(me)))) {
       emitCall(callNow.peer, 'call_ended', { from: me });
       endCall(me, callNow.peer);
     }
@@ -2255,7 +2294,7 @@ load().then(() => {
   // Ma'lumot to'liq o'qilgandan keyin (mahkamlangan xabarlar ro'yxati kerak)
   setTimeout(pruneOlder, Number(process.env.PRUNE_DELAY_MS) || 60 * 1000).unref();
   setInterval(pruneOlder, 12 * 60 * 60 * 1000).unref();
-  server.listen(PORT, () => console.log(`Server ishga tushdi: http://localhost:${PORT} (saqlash: ${store.kind === 'postgres' ? (store.count > 1 ? `${store.count} ta baza` : 'baza') : 'fayl'})`));
+  server.listen(PORT, () => { upAt = Date.now(); console.log(`Server ishga tushdi: http://localhost:${PORT} (saqlash: ${store.kind === 'postgres' ? (store.count > 1 ? `${store.count} ta baza` : 'baza') : 'fayl'})`); });
 }).catch((err) => {
   console.error('Server ishga tushmadi:', err.message);
   process.exit(1);

@@ -286,12 +286,12 @@ input:not([type=range]):focus{border-color:var(--accent)}
 #remoteVideo{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 #localVideo{position:absolute;right:14px;top:calc(84px + env(safe-area-inset-top));width:min(28vw,190px);aspect-ratio:3/4;object-fit:cover;border-radius:18px;background:#2e2839;transform:scaleX(-1);z-index:2}
 #localVideo.back{transform:none}
-#callBox.audio #remoteVideo,#callBox.audio #localVideo{opacity:0;pointer-events:none}
+#callBox:not(.rv) #remoteVideo,#callBox.audio #localVideo{opacity:0;pointer-events:none}
 .call-head{position:absolute;inset:0 0 auto;padding:calc(18px + env(safe-area-inset-top)) 20px 40px;background:linear-gradient(rgba(12,8,16,.75),transparent);z-index:1}
 #callName{font-size:20px;font-weight:700}
 #callStatus{font-size:15px;opacity:.85;font-variant-numeric:tabular-nums}
 .call-ava{position:absolute;inset:0;margin:auto}
-#callBox:not(.audio):not(.waiting) .call-ava{display:none}
+#callBox.rv:not(.waiting) .call-ava{display:none}
 .call-foot{position:absolute;inset:auto 0 0;padding:50px 16px calc(28px + env(safe-area-inset-bottom));display:flex;justify-content:center;gap:16px;background:linear-gradient(transparent,rgba(12,8,16,.75));z-index:3}
 .call-foot .round{background:rgba(255,255,255,.18);color:#fff}
 .call-foot .round.off{background:#f3eff7;color:#17141d}
@@ -5421,6 +5421,7 @@ async function createPeer() {
     const stream = e.streams[0] || remote; // ayrim brauzerlar oqimsiz trek beradi
     if (!e.streams[0]) remote.addTrack(e.track);
     if ($('remoteVideo').srcObject !== stream) $('remoteVideo').srcObject = stream;
+    if (e.track.kind === 'video') $('callBox').classList.add('rv'); // kamerasi yo'q suhbatdoshning o'rnida qora ekran emas, rasmi turadi
     playRemote();
   };
   // Uzoq vaqt ulanmasa, qo'ng'iroq osilib qolmaydi
@@ -5450,20 +5451,43 @@ async function createPeer() {
     } else if (st === 'disconnected' || st === 'failed') {
       clearInterval(call.timer);
       setCallStatus('Aloqa tiklanmoqda...');
+      checkSignal();
       // Internet almashsa (Wi-Fi / mobil), chaqirgan tomon ulanishni yangilaydi
       if (call.caller) call.retry = setTimeout(() => { if (pc === me2) sendOffer(true); }, st === 'failed' ? 0 : 3000);
     }
   };
 }
 async function sendOffer(iceRestart = false) {
-  const p = pc;
-  if (!p || p.signalingState !== 'stable') return; // oldingi taklifga javob kutilmoqda
+  const p = pc, c = call;
+  // Oldingi taklifga javob kutilmoqda. Ulanishni tiklashda esa u aloqa yo'q paytda yo'qolgan bo'lishi mumkin: yangisi yuboriladi
+  if (!p || !c || !(p.signalingState === 'stable' || (iceRestart && p.signalingState === 'have-local-offer'))) return;
+  clearTimeout(c.retry);
+  const n = c.offerNo = (c.offerNo || 0) + 1;
   try {
     const offer = await p.createOffer({ iceRestart });
-    if (p !== pc) return;
+    if (p !== pc || n !== c.offerNo) return;
     await p.setLocalDescription(offer);
-    socket.emit('call_signal', { to: peerName, data: { sdp: p.localDescription } });
+    socket.emit('call_signal', { to: peerName, data: { sdp: p.localDescription, n } });
   } catch (err) { console.error(err); }
+}
+// Server qayta yongan bo'lsa, qo'ng'iroqni bilmaydi: u shu ma'lumotdan tiklaydi
+const resumeCall = () => emitAsync('call_resume', { to: peerName, caller: !!call.caller, video: !!call.video,
+  ...(call.startedAt ? { sec: Math.round((Date.now() - call.startedAt) / 1000) } : {}) });
+// Suhbat uzildi. Tarmoq almashganda server bilan aloqa ham jim qolgan bo'ladi, brauzer buni bir daqiqagacha sezmaydi:
+// server 4 soniyada javob bermasa, darhol qayta ulaniladi
+const usualTransports = socket.io.opts.transports;
+async function checkSignal() {
+  const c = call, sid = socket.id;
+  if (!ready || !c) return;
+  // Katta fayl yuborilayotgan bo'lsa, javob uning ortida navbat kutadi: ko'proq kutiladi
+  const r = await Promise.race([resumeCall(), new Promise((ok) => setTimeout(ok, pumping ? 15000 : 4000, 'jim'))]);
+  // Suhbat o'zi tiklangan yoki ulanish allaqachon yangilangan bo'lsa, tegilmaydi
+  if (r !== 'jim' || call !== c || !ready || socket.id !== sid || pc?.connectionState === 'connected') return;
+  // WebSocket har doim yangi ulanish ochadi, oddiy so'rov esa brauzerdagi boshqa o'lik ulanishga tushib, osilib qolishi mumkin
+  const io = socket.io;
+  io.opts.transports = ['websocket'];
+  for (const ev of ['reconnect', 'reconnect_error']) io.once(ev, () => { io.opts.transports = usualTransports; });
+  io.engine.close();
 }
 
 async function startCall(video) {
@@ -5474,7 +5498,7 @@ async function startCall(video) {
   try { if (!(await openCall(chatTitle(c), video, true))) return; }
   catch { cleanupCall(); return alert(video ? 'Kamera va mikrofonga ruxsat bering.' : 'Mikrofonga ruxsat bering.'); }
   setCallStatus('Chaqirilmoqda...');
-  const res = await emitAsync('call_invite', { to: peerName, video });
+  const res = await emitAsync('call_invite', { to: peerName, video: !!call?.video }); // kamera ochilmagan bo'lsa, suhbatdoshga ham ovozli bo'lib boradi
   if (!res.ok) { cleanupCall(); return alert(res.error); }
   if (call) startRing([440, 440]);
 }
@@ -5483,7 +5507,9 @@ $('videoCallBtn').onclick = () => startCall(true);
 
 socket.on('call_incoming', ({ from, video }) => {
   if (call) return socket.emit('call_reject', { to: from });
-  incoming = { from, video };
+  const mine = incoming = { from, video };
+  // Server 45 soniyada o'zi to'xtatadi. Aloqa uzilib, bu xabar yetib kelmasa ham telefon cheksiz jiringlamasin
+  setTimeout(() => { if (incoming === mine) { incoming = null; $('incoming').style.display = 'none'; stopRing(); } }, 50000);
   $('incomingAva').replaceChildren(avaEl(from));
   $('incomingText').textContent = `${from}: ${video ? 'video' : 'ovozli'} qo'ng'iroq`;
   $('incoming').style.display = 'flex';
@@ -5524,17 +5550,22 @@ socket.on('call_accepted', async () => {
 
 // Bitta noto'g'ri nomzod qolganlarini to'xtatib qo'ymasin
 const addCand = (p, c) => p.addIceCandidate(c).catch((err) => console.warn('ICE:', err.message));
-socket.on('call_signal', async ({ from, data }) => {
-  if (!call || from !== peerName || !data) return; // eski yoki begona qo'ng'iroqdan kelgan signal
+socket.on('call_signal', ({ from, data }) => {
+  const c = call;
+  if (!c || from !== peerName || !data) return; // eski yoki begona qo'ng'iroqdan kelgan signal
+  c.signals = (c.signals || Promise.resolve()).then(() => (call === c ? onSignal(from, data) : null)); // navbat bilan: ketma-ket ikki taklif aralashmasin
+});
+async function onSignal(from, data) {
   const p = pc;
   if (!p) { if (data.candidate) pendingCands.push(data.candidate); return; }
   try {
     if (data.sdp) {
+      if (data.sdp.type === 'answer' && data.n && data.n !== call.offerNo) return; // eski taklifga kechikkan javob
       await p.setRemoteDescription(data.sdp);
       if (data.sdp.type === 'offer') {
         const answer = await p.createAnswer();
         await p.setLocalDescription(answer);
-        socket.emit('call_signal', { to: from, data: { sdp: p.localDescription } });
+        socket.emit('call_signal', { to: from, data: { sdp: p.localDescription, n: data.n } });
       }
       const queued = pendingCands;
       pendingCands = [];
@@ -5544,14 +5575,12 @@ socket.on('call_signal', async ({ from, data }) => {
       else pendingCands.push(data.candidate);
     }
   } catch (err) { console.error(err); }
-});
+}
 // Suhbatdoshning interneti uzilib, qayta ulandi
 socket.on('call_peer_lost', ({ from }) => { if (call && from === peerName) setCallStatus('Aloqa tiklanmoqda...'); });
 socket.on('call_peer_back', ({ from }) => {
-  if (!call || from !== peerName || !pc) return;
-  if (pc.connectionState === 'connected') return;
-  if (call.caller) sendOffer(true);
-}); 
+  if (call?.caller && from === peerName) sendOffer(true);
+});
 
 function notice(text) { showBusy(text); setTimeout(hideBusy, 2200); }
 socket.on('call_rejected', ({ from } = {}) => {
@@ -5584,7 +5613,9 @@ function cleanupCall() {
   peerName = null;
   showCallUI(false);
 }
+let lateEnd = null; // aloqa yo'q paytda tugatilgan qo'ng'iroq: ulangach serverga aytiladi
 $('hangBtn').onclick = () => {
+  if (peerName && !ready) lateEnd = { to: peerName, at: Date.now() };
   if (peerName) socket.emit('call_end', { to: peerName });
   cleanupCall();
 };
@@ -6191,7 +6222,7 @@ socket.on('message_pinned', ({ chatId, pinned, by }) => {
 socket.on('connect', () => {
   if (!me) { if (wantLogin) login(); return; }
   // Gaplashayotganda internet uzilib qaytsa, qo'ng'iroq davom etadi (jiringlayotgan bo'lsa — tugaydi)
-  if (call && !pc) cleanupCall();
+  if (call && !pc) { lateEnd = { to: peerName, at: Date.now() }; cleanupCall(); }
   socket.emit('register', credentials(me), (res) => {
     if (res.lock) return lockNow('admin');
     unveil();
@@ -6211,12 +6242,14 @@ socket.on('connect', () => {
     chats = [...res.chats, ...chats.filter((c) => !res.chats.some((x) => x.id === c.id))];
     onReady(res);
     renderPinBar();
+    if (lateEnd) socket.emit('call_end', { to: lateEnd.to, ago: Date.now() - lateEnd.at }); // suhbatdosh bekorga kutib yoki jiringlab turmasin
+    lateEnd = null;
     if (call && pc && peerName) {
-      const peer = peerName;
-      emitAsync('call_resume', { to: peer }).then((r) => {
-        if (r?.ok || peerName !== peer) return;
-        cleanupCall();
-        notice('Aloqa uzilib qoldi');
+      const c = call;
+      resumeCall().then((r) => {
+        if (call !== c) return;
+        if (!r?.ok) { cleanupCall(); return notice('Aloqa uzilib qoldi'); }
+        if (c.caller) sendOffer(true); // tarmoq almashgan bo'lishi mumkin: ovoz yo'li uzilishini kutmasdan yangisi topiladi (eskisi shu orada ishlayveradi)
       });
     }
     renderSidebar();
