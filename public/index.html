@@ -1920,6 +1920,7 @@ function stickerEl(src, cls) {
   }
   const img = document.createElement('img');
   img.className = cls;
+  img.alt = cls === 'sticker-img' ? 'Stiker' : ''; // tugma ichidagisining nomi tugmada
   img.loading = 'lazy';
   img.onerror = () => img.replaceWith(goneEl(cls));
   img.src = src;
@@ -2050,6 +2051,7 @@ function contentEl(m) {
   if (m.kind === 'photo') {
     const img = document.createElement('img');
     img.className = 'photo';
+    img.alt = 'Rasm';
     setMediaSrc(img, m.image, '📷 Rasm');
     return img;
   }
@@ -3306,6 +3308,7 @@ let slide = null; // { cur, pid }
 function stickerBtnEl(src, onPick, onDelete = null, onSend = onPick) {
   const b = document.createElement('button');
   b.className = 'stk';
+  b.setAttribute('aria-label', `Stiker ${Number(/\/(\d+)\.\w+$/.exec(src.startsWith('data:') ? '' : src)?.[1]) || ''}`.trim()); // ekran o'quvchi uchun
   b.appendChild(stickerEl(src, 'thumb'));
   const open = () => openPeek(src, onSend, onDelete);
   stkPeek.set(b, { src, open });
