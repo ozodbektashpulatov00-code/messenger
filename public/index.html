@@ -1246,7 +1246,7 @@ function lockTick() {
   if (!lockMin) return;
   const touched = Math.max(lastTouch, openedAt);
   const playing = [...document.querySelectorAll('audio,video')].some((m) => !m.paused && !m.ended && !m.muted && !m.loop);
-  if (pc || call || incoming || playing || ((recState || vctx) && now - touched < 10 * min)) { activeAt = now; return; }
+  if (pc || call || incoming || playing || ((recState || (vctx && !vctx.pending)) && now - touched < 10 * min)) { activeAt = now; return; }
   let limit = lockMin * min;
   if (filePicking || (!me && wantLogin)) limit = Math.max(limit, 5 * min); // galereyada rasm tanlayapti yoki server uyg'onishini kutyapti
   const uploading = zipSending || ($('busy').style.display === 'block' && !$('busy').textContent.includes('Ilovani yopsangiz'));
@@ -5167,12 +5167,20 @@ function closeVNote(c) {
 }
 async function startVNote() {
   if (!currentChat || vctx) return;
+  const chatId = currentChat, wait = vctx = { pending: true }; // kamera ochilguncha yana bosilsa, qayta so'ralmasin
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: vnCam({ facingMode: 'user' }) });
-  } catch { return alert("Kamera va mikrofon ruxsati kerak (sayt HTTPS bo'lishi kerak)"); }
-  if (vctx || !currentChat) return stream.getTracks().forEach((t) => t.stop());
-  const c = vctx = { rec: null, stream, out: null, canvas: null, chunks: [], start: 0, chatId: currentChat, replyTo: takeReply(), cancelled: false, flipping: false };
+  } catch {
+    if (vctx !== wait) return; // shu orada qulflandi
+    vctx = null;
+    return alert("Kamera va mikrofon ruxsati kerak (sayt HTTPS bo'lishi kerak)");
+  }
+  if (vctx !== wait || currentChat !== chatId) { // qulflandi yoki boshqa chatga o'tildi: video begona chatga ketmasin
+    if (vctx === wait) vctx = null;
+    return stream.getTracks().forEach((t) => t.stop());
+  }
+  const c = vctx = { rec: null, stream, out: null, canvas: null, chunks: [], start: 0, chatId, replyTo: takeReply(), cancelled: false, flipping: false };
   $('vnFlip').hidden = true;
   $('vnFlip').disabled = false;
   $('vnMsg').textContent = '';
@@ -5536,24 +5544,26 @@ $('muteBtn').onclick = () => toggleTrack(localStream?.getAudioTracks()[0], $('mu
 $('camBtn').onclick = () => toggleTrack(localStream?.getVideoTracks()[0], $('camBtn'));
 // Old va orqa kamera
 $('flipBtn').onclick = async () => {
-  const old = localStream?.getVideoTracks()[0];
-  if (!old || !call) return;
-  const facing = call.facing === 'user' ? 'environment' : 'user';
+  const c = call, old = localStream?.getVideoTracks()[0];
+  if (!old || !c || c.flipping) return;
+  c.flipping = true; // yangi kamera ochilguncha yana bosilsa, ikkinchi kamera ham qo'shilib, "o'chirish" ishlamay qolardi
+  const facing = c.facing === 'user' ? 'environment' : 'user';
   old.stop(); // ko'p telefonlar ikki kamerani birga ochmaydi
   let fresh = null;
-  for (const f of [facing, call.facing]) {
+  for (const f of [facing, c.facing]) {
     try { fresh = (await navigator.mediaDevices.getUserMedia({ video: camWanted(f) })).getVideoTracks()[0]; }
     catch { continue; }
-    if (call) call.facing = f;
+    c.facing = f;
     break;
   }
+  c.flipping = false;
   if (!fresh) return;
-  if (!call || !localStream) return fresh.stop();
+  if (call !== c) return fresh.stop(); // shu orada bu qo'ng'iroq tugagan
+  fresh.enabled = old.enabled; // kamera o'chirilgan bo'lsa, almashgach ham o'chiq qoladi
   localStream.removeTrack(old);
   localStream.addTrack(fresh);
   $('localVideo').srcObject = localStream;
-  $('localVideo').classList.toggle('back', call.facing === 'environment');
-  $('camBtn').classList.remove('off');
+  $('localVideo').classList.toggle('back', c.facing === 'environment');
   await pc?.getSenders().find((x) => x.track === old || x.track?.kind === 'video')?.replaceTrack(fresh);
 };
 
