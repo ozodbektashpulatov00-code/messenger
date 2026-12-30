@@ -5093,6 +5093,27 @@ const MAX_VOICE_SEC = 300;
 // MP4 yozolmagan telefon keyingi safar WebM yozadi
 const noMp4 = () => { try { return localStorage.getItem('noMp4') === '1'; } catch { return false; } };
 const pickMime = (types) => types.find((t) => !(noMp4() && t.includes('mp4')) && MediaRecorder.isTypeSupported(t)) || '';
+// Mikrofon/kamera ochilmasa: sababiga qarab aniq yo'l-yo'riq
+function mediaHelp(err, video) {
+  const what = video ? 'kamera va mikrofon' : 'mikrofon';
+  const name = err?.name || '';
+  if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') {
+    const how = window.AndroidApp
+      ? `Telefon Sozlamalari → Ilovalar → shu ilova → Ruxsatlar → ${video ? 'Kamera va Mikrofon' : 'Mikrofon'} → "Ruxsat berish".`
+      : `Brauzer manzil qatoridagi qulf (🔒) belgisini bosing → Ruxsatlar → ${video ? 'Kamera va Mikrofon' : 'Mikrofon'} → "Ruxsat berish". Keyin sahifani yangilang.`;
+    return alert(`${what[0].toUpperCase() + what.slice(1)}ga ruxsat berilmagan.\n\nTelefon "…ruxsat berasizmi?" deb so'raganda "Ruxsat berish" (Allow) ni bosing. Avval "Bloklash" bosilgan bo'lsa, qayta yoqing:\n${how}`);
+  }
+  if (name === 'NotReadableError' || name === 'AbortError' || name === 'TrackStartError') {
+    return alert(`${what[0].toUpperCase() + what.slice(1)} boshqa ilovada band (masalan, Telegram yoki qo'ng'iroq). O'sha ilovani yopib, qayta urinib ko'ring.`);
+  }
+  if (name === 'NotFoundError' || name === 'OverconstrainedError' || name === 'DevicesNotFoundError') {
+    return alert(`Telefonda ${what} topilmadi.`);
+  }
+  if (!navigator.mediaDevices?.getUserMedia) {
+    return alert(`Bu brauzer ${what}ni ochib bera olmaydi. Saytni Chrome (Android) yoki Safari (iPhone) da oching.`);
+  }
+  alert(`${what[0].toUpperCase() + what.slice(1)}ni ochib bo'lmadi (${name || "noma'lum xato"}). Ilovani yopib, qayta oching.`);
+}
 function recFailed(mime, reason) {
   if (String(mime).includes('mp4')) { try { localStorage.setItem('noMp4', '1'); } catch { /* xotira yopiq */ } }
   alert(`Yozib bo'lmadi (${reason || "bo'sh yozuv"}). Yana bir marta yozib ko'ring.`);
@@ -5104,7 +5125,7 @@ async function startRec() {
   recState = { pending: true };
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
-  catch { recState = null; return alert("Mikrofonga ruxsat bering: brauzer manzil qatoridagi belgini bosib, mikrofonni yoqing."); }
+  catch (err) { recState = null; return mediaHelp(err, false); }
   if (currentChat !== chatId || call || incoming) { recState = null; stream.getTracks().forEach((t) => t.stop()); return; } // boshqa chat ochildi yoki qo'ng'iroq keldi
   const mimeType = pickMime(['audio/mp4;codecs=mp4a.40.2', 'audio/webm;codecs=opus', 'audio/mp4', 'audio/webm']);
   const chunks = [];
@@ -5215,10 +5236,10 @@ async function startVNote() {
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: vnCam({ facingMode: 'user' }) });
-  } catch {
+  } catch (err) {
     if (vctx !== wait) return; // shu orada qulflandi
     vctx = null;
-    return alert("Kamera va mikrofon ruxsati kerak (sayt HTTPS bo'lishi kerak)");
+    return mediaHelp(err, true);
   }
   if (vctx !== wait || currentChat !== chatId || call || incoming) { // qulflandi, boshqa chatga o'tildi yoki qo'ng'iroq keldi
     if (vctx === wait) vctx = null;
@@ -5496,7 +5517,7 @@ async function startCall(video) {
   if (call) return alert("Qo'ng'iroq allaqachon ochiq");
   if (recState?.rec && !confirm("Ovozli xabar yozilyapti. Qo'ng'iroq boshlansa, u o'chadi. Davom etasizmi?")) return;
   try { if (!(await openCall(chatTitle(c), video, true))) return; }
-  catch { cleanupCall(); return alert(video ? 'Kamera va mikrofonga ruxsat bering.' : 'Mikrofonga ruxsat bering.'); }
+  catch (err) { cleanupCall(); return mediaHelp(err, video); }
   setCallStatus('Chaqirilmoqda...');
   const res = await emitAsync('call_invite', { to: peerName, video: !!call?.video }); // kamera ochilmagan bo'lsa, suhbatdoshga ham ovozli bo'lib boradi
   if (!res.ok) { cleanupCall(); return alert(res.error); }
@@ -5524,10 +5545,10 @@ $('acceptBtn').onclick = async () => {
   stopRing();
   $('incoming').style.display = 'none';
   try { if (!(await openCall(from, video, false))) return; }
-  catch {
+  catch (err) {
     socket.emit('call_reject', { to: from });
     cleanupCall();
-    return alert(video ? 'Kamera va mikrofonga ruxsat bering.' : 'Mikrofonga ruxsat bering.');
+    return mediaHelp(err, video);
   }
   setCallStatus('Ulanmoqda...');
   await createPeer();
