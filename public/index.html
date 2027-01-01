@@ -481,7 +481,7 @@ button{border-radius:10px}
 #recBar{order:7}
 #composer .icon-btn,#composer .field .icon-btn{width:42px!important;height:48px!important;border-radius:50%;color:var(--muted);background:none}
 #composer .icon-btn:hover{color:var(--text);background:none}
-#composer .field textarea{flex:1;min-width:0;padding:13px 6px 13px 4px;line-height:22px;font-size:16px;background:none}
+#composer .field textarea{field-sizing:content;flex:1;min-width:0;padding:13px 6px 13px 4px;line-height:22px;font-size:16px;background:none}
 #composer #sendBtn{width:48px!important;margin:0;background:none;color:var(--accent);border-radius:50%}
 #composer #sendBtn:hover{color:var(--accent)}
 #recBar{height:48px;padding-left:10px}
@@ -1856,9 +1856,27 @@ function tgsJson(src) {
 
 const liveAnims = new Set();
 // Ekranda ko'rinmayotgan animatsiyalar to'xtatib turiladi
+// Yozish paytida animatsiyali stikerlar to'xtab turadi: sekin telefonda ular klaviaturani sekinlashtiradi.
+// Yozish to'xtagach (1,5 soniya) yoki maydondan chiqilganda yana o'ynaydi.
+let animHold = false, animHoldTimer = null;
+const animShouldPlay = (box) => box.inView && !animHold;
+function holdAnims() {
+  clearTimeout(animHoldTimer);
+  animHoldTimer = setTimeout(releaseAnims, 1500);
+  if (animHold) return;
+  animHold = true;
+  for (const box of liveAnims) box.lottieAnim?.pause();
+}
+function releaseAnims() {
+  clearTimeout(animHoldTimer);
+  if (!animHold) return;
+  animHold = false;
+  for (const box of liveAnims) if (animShouldPlay(box)) box.lottieAnim?.play();
+}
 const animObserver = new IntersectionObserver((entries) => entries.forEach((en) => {
+  en.target.inView = en.isIntersecting;
   const a = en.target.lottieAnim;
-  if (a) (en.isIntersecting ? a.play() : a.pause());
+  if (a) (animShouldPlay(en.target) ? a.play() : a.pause());
 }));
 async function startAnim(box, src) {
   try {
@@ -1868,6 +1886,8 @@ async function startAnim(box, src) {
     // progressiveLoad: qatlamlar birdaniga emas, kerak bo'lganda quriladi (sekin telefonda panel tezroq ochiladi)
     const rendererSettings = box.closest('#bgFx') ? { preserveAspectRatio: 'xMidYMid slice', progressiveLoad: true } : { progressiveLoad: true };
     box.lottieAnim = lottie.loadAnimation({ container: box, renderer: 'svg', loop: true, autoplay: true, animationData: JSON.parse(text), rendererSettings });
+    box.lottieAnim.setSubframe(false); // faqat fayldagi kadrlar chiziladi (60 emas, odatda 30 kadr): telefon yengil ishlaydi
+    if (animHold) box.lottieAnim.pause(); // yozilayotgan paytda yangi stiker ham kutib turadi
     liveAnims.add(box);
     animObserver.observe(box);
   } catch {
@@ -3169,9 +3189,18 @@ function send(payload) {
 }
 
 // Matn maydoni yozilgan sari balandlashadi; matn bo'lsa mikrofon o'rnida yuborish tugmasi chiqadi
+// Balandlikni brauzer o'zi hisoblaydi (field-sizing). Eski brauzerda faqat qatorlar soni o'zgarishi mumkin bo'lganda
+// o'lchanadi: har harfda o'lchash butun chatni qayta joylashtirib, yozishni sekinlashtiradi.
+const autoSize = CSS.supports?.('field-sizing', 'content');
+let growKey = '';
 function autoGrow() {
   const t = $('input');
-  $('composer').classList.toggle('has-text', t.value.trim() !== '' || mode?.type === 'edit');
+  const has = t.value.trim() !== '' || mode?.type === 'edit';
+  if ($('composer').classList.contains('has-text') !== has) $('composer').classList.toggle('has-text', has);
+  if (autoSize) return;
+  const key = `${t.value.split('\n').length}:${Math.floor(t.value.length / 24)}:${t.clientWidth}`;
+  if (key === growKey && t.value) return;
+  growKey = key;
   t.style.height = 'auto';
   t.style.height = t.value ? Math.min(t.scrollHeight, 140) + 'px' : '';
 }
@@ -3202,6 +3231,8 @@ $('input').onkeydown = (e) => {
 };
 $('input').addEventListener('input', autoGrow);
 $('input').addEventListener('input', notifyTyping);
+$('input').addEventListener('input', holdAnims);
+$('input').addEventListener('blur', releaseAnims);
 
 // Emoji paneli
 EMOJIS.forEach((e) => {
@@ -5190,7 +5221,7 @@ function pickVideoMime() {
 }
 const VN_SIDE = 480;
 const vnCam = (pick) => ({ width: { ideal: VN_SIDE }, height: { ideal: VN_SIDE }, ...pick });
-// Ko'rinish: old kamera ko'zgudek, orqa kamera o'z holicha (yozuvning o'zi hech qachon teskari emas)
+// Old kamera ko'zgudek ko'rinadi va xuddi shunday (oynadagi aksdek) yoziladi; orqa kamera o'z holicha
 function showVnCam(c, track, facing) {
   const set = track.getSettings();
   c.camId = set.deviceId;
@@ -5212,7 +5243,10 @@ function drawVNote(c, started) { // started: birinchi tasvir chizildi
     const live = c.stream.getVideoTracks()[0]?.readyState === 'live' && v.readyState >= 2;
     const s = live ? Math.min(v.videoWidth, v.videoHeight) : 0;
     if (!s) return ctx.drawImage(c.canvas, 0, 0);
+    const mirror = c.facing !== 'environment';
+    if (mirror) ctx.setTransform(-1, 0, 0, 1, VN_SIDE, 0); // oynadagi aks: chap-o'ng almashadi
     ctx.drawImage(v, (v.videoWidth - s) / 2, (v.videoHeight - s) / 2, s, s, 0, 0, VN_SIDE, VN_SIDE);
+    if (mirror) ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (started) {
       ctx.getImageData(0, 0, 1, 1); // tasvir canvas'ga chindan tushguncha kutadi (sekin telefonda boshi qora bo'lmasin)
       started();
@@ -5254,9 +5288,9 @@ async function startVNote() {
   $('vnBox').style.display = 'flex';
   keepAwake(true); // yozish paytida ekran o'chib qolmasin
   try {
-    // Bitta kamerali qurilmada tugma yo'q va kamera to'g'ridan-to'g'ri yoziladi
+    // Kadrlar canvas orqali yoziladi: old kamerada oynadagi aksdek. Bitta kamerali qurilmada almashtirish tugmasi yo'q.
     const cams = (await navigator.mediaDevices.enumerateDevices().catch(() => [])).filter((d) => d.kind === 'videoinput');
-    if (cams.length > 1 && HTMLCanvasElement.prototype.captureStream) {
+    if (HTMLCanvasElement.prototype.captureStream) {
       c.canvas = document.createElement('canvas');
       c.canvas.width = c.canvas.height = VN_SIDE;
       // Video qora kadr bilan boshlanmasin: birinchi tasvir kutiladi
@@ -5264,7 +5298,7 @@ async function startVNote() {
       if (vctx !== c) return; // kutayotganda bekor qilindi
       c.out = c.canvas.captureStream(30);
       c.out.addTrack(stream.getAudioTracks()[0]);
-      $('vnFlip').hidden = false;
+      $('vnFlip').hidden = cams.length < 2;
     }
     if (vctx !== c) return;
     const mimeType = pickVideoMime();
